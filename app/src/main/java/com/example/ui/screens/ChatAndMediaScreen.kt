@@ -127,20 +127,6 @@ fun ChatAndMediaScreen(
         }
     }
 
-    fun sendQuickSample(isVideo: Boolean) {
-        val sampleFile = File(context.cacheDir, if (isVideo) "sample_video_clip.mp4" else "sample_photo.jpg")
-        if (!sampleFile.exists()) {
-            sampleFile.writeBytes(ByteArray(if (isVideo) 4 * 1024 * 1024 else 1024 * 1024))
-        }
-        val uri = Uri.fromFile(sampleFile)
-        p2pEngine.sendMediaFile(
-            uri = uri,
-            mimeType = if (isVideo) "video/mp4" else "image/jpeg",
-            fileName = sampleFile.name,
-            fileSize = sampleFile.length()
-        )
-    }
-
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -273,68 +259,6 @@ fun ChatAndMediaScreen(
         }
 
         Spacer(modifier = Modifier.height(8.dp))
-
-        // Quick sample test pills for quick peer verification
-        if (isPaired) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Surface(
-                    onClick = { sendQuickSample(isVideo = false) },
-                    shape = RoundedCornerShape(14.dp),
-                    color = Color(0xFF151522),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, EmeraldGreen.copy(alpha = 0.3f))
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Image,
-                            contentDescription = null,
-                            tint = EmeraldGreen,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = "Test 1MB Photo",
-                            color = EmeraldGreen,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
-                }
-
-                Surface(
-                    onClick = { sendQuickSample(isVideo = true) },
-                    shape = RoundedCornerShape(14.dp),
-                    color = Color(0xFF151522),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, EmeraldGreen.copy(alpha = 0.3f))
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Videocam,
-                            contentDescription = null,
-                            tint = EmeraldGreen,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = "Test 4MB Video",
-                            color = EmeraldGreen,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
-                }
-            }
-        }
 
         // Input Row
         Row(
