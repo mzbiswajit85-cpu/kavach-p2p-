@@ -88,8 +88,8 @@ fun KavachApp(
             deviceManager = deviceManager,
             currentLanguage = currentLanguage,
             onLanguageChange = { currentLanguage = it },
-            onLoginSuccess = { username, password, simulateLoopback ->
-                p2pEngine.startP2pPairing(username, password, simulateLoopback)
+            onLoginSuccess = { username, password ->
+                p2pEngine.startP2pPairing(username, password)
                 isLoggedIn = true
             }
         )
