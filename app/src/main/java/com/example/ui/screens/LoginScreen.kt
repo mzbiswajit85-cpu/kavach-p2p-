@@ -80,7 +80,7 @@ fun LoginScreen(
     deviceManager: DeviceManager,
     currentLanguage: IndianLanguage,
     onLanguageChange: (IndianLanguage) -> Unit,
-    onLoginSuccess: (username: String, password: String, simulateLoopback: Boolean) -> Unit
+    onLoginSuccess: (username: String, password: String) -> Unit
 ) {
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -107,7 +107,7 @@ fun LoginScreen(
         unfocusedContainerColor = Color(0xFF0A0202)
     )
 
-    fun attemptPair(simulate: Boolean) {
+    fun attemptPair() {
         if (username.isBlank() || password.isBlank()) {
             errorMessage = "Both username and password are required for P2P pairing."
             return
@@ -119,7 +119,7 @@ fun LoginScreen(
                 blockedInfo = result
             }
             is DeviceLockResult.Allowed -> {
-                onLoginSuccess(username.trim(), password.trim(), simulate)
+                onLoginSuccess(username.trim(), password.trim())
             }
         }
     }
@@ -352,7 +352,7 @@ fun LoginScreen(
                     keyboardType = KeyboardType.Password,
                     imeAction = ImeAction.Done
                 ),
-                keyboardActions = KeyboardActions(onDone = { attemptPair(false) }),
+                keyboardActions = KeyboardActions(onDone = { attemptPair() }),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("password_input")
@@ -376,7 +376,7 @@ fun LoginScreen(
 
             // Primary Pairing Button
             Button(
-                onClick = { attemptPair(simulate = false) },
+                onClick = { attemptPair() },
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = NeonRed,
@@ -402,28 +402,6 @@ fun LoginScreen(
             }
 
             Spacer(modifier = Modifier.height(12.dp))
-
-            // Single-device simulator button for instant loopback peer testing
-            OutlinedButton(
-                onClick = {
-                    if (username.isBlank()) username = "AlphaUser"
-                    if (password.isBlank()) password = "SecureKey#99"
-                    attemptPair(simulate = true)
-                },
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = NeonRedBright),
-                border = androidx.compose.foundation.BorderStroke(1.dp, NeonRed.copy(alpha = 0.5f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("simulate_peer_button")
-            ) {
-                Text(
-                    text = "⚡ " + AppStrings.get(currentLanguage, "quick_pair_test"),
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium
-                )
-            }
 
             Spacer(modifier = Modifier.height(24.dp))
 
