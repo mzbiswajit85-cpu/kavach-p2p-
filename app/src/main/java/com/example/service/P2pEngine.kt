@@ -1,12 +1,17 @@
 package com.example.service
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.telephony.TelephonyManager
-import com.example.model.CallRecordingItem
+import androidx.core.content.ContextCompat
 import com.example.model.CallStatus
 import com.example.model.CallType
 import com.example.model.ChatMessage
@@ -16,6 +21,8 @@ import com.example.model.P2pConnectionStatus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,26 +30,61 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.Response
-import okhttp3.WebSocket
-import okhttp3.WebSocketListener
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import org.webrtc.AudioSource
+import org.webrtc.AudioTrack
+import org.webrtc.Camera2Enumerator
+import org.webrtc.CameraVideoCapturer
+import org.webrtc.DataChannel
+import org.webrtc.DefaultVideoDecoderFactory
+import org.webrtc.DefaultVideoEncoderFactory
+import org.webrtc.EglBase
+import org.webrtc.IceCandidate
+import org.webrtc.MediaConstraints
+import org.webrtc.MediaStream
+import org.webrtc.PeerConnection
+import org.webrtc.PeerConnectionFactory
+import org.webrtc.RtpSender
+import org.webrtc.RtpTransceiver
+import org.webrtc.SdpObserver
+import org.webrtc.SessionDescription
+import org.webrtc.SurfaceTextureHelper
+import org.webrtc.VideoSource
+import org.webrtc.VideoTrack
 import java.io.File
 import java.io.FileOutputStream
-import java.security.MessageDigest
+import java.io.IOException
+import java.nio.ByteBuffer
 import java.util.UUID
-import java.util.concurrent.TimeUnit
+import java.util.concurrent.Executors
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.PBEKeySpec
 
+/**
+ * Real serverless P2P engine.
+ *
+ *  - Pairing: both phones type the same username+password -> same channel id (PBKDF2 hash).
+ *    The two phones meet through a tiny Firestore rendezvous ([FirestoreSignaling]) ONLY to swap
+ *    the WebRTC handshake. Once the WebRTC DataChannel opens, the Firestore data is deleted.
+ *  - Calls (audio/video), chat and file transfer all go directly phone <-> phone over WebRTC
+ *    (DTLS-SRTP encrypted). Nothing is stored anywhere.
+ *  - Call control (ring / accept / reject / hang up) travels over the same DataChannel, so the
+ *    other phone's button turns into Accept / Reject instantly.
+ */
 class P2pEngine(private val context: Context) {
-    private val scope = CoroutineScope(Dispatchers.Main)
+    private val appCtx = context.applicationContext
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val fileIo = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+
     val audioTonePlayer = AudioTonePlayer()
     val callRecorder = CallRecorder(context)
     val sensorsManager = SensorsManager(context)
 
-    // Connection state
+    // ---------------------------------------------------------------- public state
     private val _connectionStatus = MutableStateFlow(P2pConnectionStatus.UNPAIRED_LOCKED)
     val connectionStatus: StateFlow<P2pConnectionStatus> = _connectionStatus.asStateFlow()
 
@@ -55,7 +97,6 @@ class P2pEngine(private val context: Context) {
     private val _carrierNetworkName = MutableStateFlow("Detecting Cellular...")
     val carrierNetworkName: StateFlow<String> = _carrierNetworkName.asStateFlow()
 
-    // Call state
     private val _callType = MutableStateFlow(CallType.NONE)
     val callType: StateFlow<CallType> = _callType.asStateFlow()
 
@@ -71,11 +112,25 @@ class P2pEngine(private val context: Context) {
     private val _isVideoEnabled = MutableStateFlow(true)
     val isVideoEnabled: StateFlow<Boolean> = _isVideoEnabled.asStateFlow()
 
+    /** true = loudspeaker, false = earpiece (audio calls). */
+    private val _isLoudspeaker = MutableStateFlow(false)
+    val isLoudspeaker: StateFlow<Boolean> = _isLoudspeaker.asStateFlow()
+
+    /** true = the other person's voice is muted on this phone (the new "speaker off" button). */
+    private val _isSpeakerMuted = MutableStateFlow(false)
+    val isSpeakerMuted: StateFlow<Boolean> = _isSpeakerMuted.asStateFlow()
+
     private val _callDurationSeconds = MutableStateFlow(0L)
     val callDurationSeconds: StateFlow<Long> = _callDurationSeconds.asStateFlow()
     private var callTimerJob: Job? = null
+    private var ringTimeoutJob: Job? = null
 
-    // Chat and Media Sharing
+    private val _localVideoTrack = MutableStateFlow<VideoTrack?>(null)
+    val localVideoTrack: StateFlow<VideoTrack?> = _localVideoTrack.asStateFlow()
+
+    private val _remoteVideoTrack = MutableStateFlow<VideoTrack?>(null)
+    val remoteVideoTrack: StateFlow<VideoTrack?> = _remoteVideoTrack.asStateFlow()
+
     private val _messages = MutableStateFlow<List<ChatMessage>>(emptyList())
     val messages: StateFlow<List<ChatMessage>> = _messages.asStateFlow()
 
@@ -85,26 +140,69 @@ class P2pEngine(private val context: Context) {
     private val _activeTransferStatus = MutableStateFlow<String?>(null)
     val activeTransferStatus: StateFlow<String?> = _activeTransferStatus.asStateFlow()
 
-    // Detection Alerts
     private val _latestAlert = MutableSharedFlow<String>(extraBufferCapacity = 5)
     val latestAlert: SharedFlow<String> = _latestAlert.asSharedFlow()
 
     private val _detectionLogs = MutableStateFlow<List<DetectionLog>>(emptyList())
     val detectionLogs: StateFlow<List<DetectionLog>> = _detectionLogs.asStateFlow()
 
-    // Networking
-    private var webSocket: WebSocket? = null
-    private val okHttpClient = OkHttpClient.Builder()
-        .readTimeout(10, TimeUnit.SECONDS)
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .build()
+    // ---------------------------------------------------------------- identity
+    private val deviceId: String = run {
+        val prefs = appCtx.getSharedPreferences("kavach_p2p_engine", Context.MODE_PRIVATE)
+        prefs.getString("device_id", null) ?: UUID.randomUUID().toString().replace("-", "").take(20)
+            .also { prefs.edit().putString("device_id", it).apply() }
+    }
 
-    private var channelToken: String = ""
-    private var isSimulatedLoopback = false
+    // ---------------------------------------------------------------- WebRTC plumbing
+    private val eglBase: EglBase by lazy { EglBase.create() }
+    val eglBaseContext: EglBase.Context get() = eglBase.eglBaseContext
+
+    private val factory: PeerConnectionFactory by lazy {
+        PeerConnectionFactory.initialize(
+            PeerConnectionFactory.InitializationOptions.builder(appCtx).createInitializationOptions()
+        )
+        PeerConnectionFactory.builder()
+            .setVideoEncoderFactory(DefaultVideoEncoderFactory(eglBase.eglBaseContext, true, true))
+            .setVideoDecoderFactory(DefaultVideoDecoderFactory(eglBase.eglBaseContext))
+            .createPeerConnectionFactory()
+    }
+
+    private val audioManager = appCtx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+
+    private var active = false
+    private var channelToken = ""
+    private var signaling: FirestoreSignaling? = null
+    private var lastPeers: List<PeerInfo> = emptyList()
+    private var negotiatingSession: String? = null
+    private var remoteDeviceId = ""
+    private var remoteSession = ""
+    private var alertedSignalingError = false
+
+    private var pc: PeerConnection? = null
+    private var pcGen = 0
+    private var dc: DataChannel? = null
+    private var remoteDescSet = false
+    private val pendingIce = ArrayList<IceCandidate>()
+    private var handshakeTimeout: Job? = null
+    private var reconnectJob: Job? = null
+    private var disconnectCheck: Job? = null
+
+    // local media
+    private var audioSource: AudioSource? = null
+    private var localAudioTrack: AudioTrack? = null
+    private var videoSource: VideoSource? = null
+    private var surfaceHelper: SurfaceTextureHelper? = null
+    private var capturer: CameraVideoCapturer? = null
+    private val senders = ArrayList<RtpSender>()
+    private var remoteAudioTrack: AudioTrack? = null
 
     init {
         detectCarrierNetwork()
         observeSensorEvents()
+    }
+
+    private fun onMain(block: () -> Unit) {
+        mainHandler.post(block)
     }
 
     private fun detectCarrierNetwork() {
@@ -120,13 +218,12 @@ class P2pEngine(private val context: Context) {
             val networkType = when {
                 caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true -> "Cellular 4G/5G"
                 caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true -> "WiFi / Broadband"
-                else -> "Active Carrier"
+                else -> "Internet"
             }
-
-            val carrier = simOperatorName ?: "Jio / Vi Network"
+            val carrier = simOperatorName ?: "Internet"
             _carrierNetworkName.value = "$carrier ($networkType)"
         } catch (_: Exception) {
-            _carrierNetworkName.value = "Jio & Vi Cellular Mesh"
+            _carrierNetworkName.value = "Internet"
         }
     }
 
@@ -140,371 +237,239 @@ class P2pEngine(private val context: Context) {
     }
 
     private fun handleDetectionTrigger(log: DetectionLog) {
-        // Disconnect call or session immediately as required by specification
         val triggerName = when (log.type) {
             DetectionTriggerType.MOBILE_DROP -> "Mobile Drop Impact Detected!"
             DetectionTriggerType.ANGRY_TONE -> "Angry / Agitated Tone Spike Detected!"
             DetectionTriggerType.POWER_BUTTON_PRESS -> "Intentional Power Button Press Triggered!"
         }
-
         audioTonePlayer.playEmergencyAlarm()
         _latestAlert.tryEmit(triggerName)
 
         if (_callStatus.value == CallStatus.CONNECTED || _callStatus.value == CallStatus.RINGING_OUTGOING) {
             endCall(reason = triggerName)
         }
-
-        // Notify peer about emergency disconnect
-        sendDataChannelPacket("DISCONNECT_TRIGGER", JSONObject().apply {
+        sendControl("DISCONNECT_TRIGGER") {
             put("type", log.type.name)
             put("reason", log.description)
-        }.toString())
+        }
     }
 
+    // ================================================================ PAIRING
     /**
-     * Derives serverless channel ID from exact username + password.
+     * Channel id = PBKDF2(password, salt = username) – same username+password => same channel.
+     * (PBKDF2WithHmacSHA1 is used on purpose: it exists on every Android version >= 24, so every
+     * phone derives the identical id.)
      */
     fun deriveChannelKey(username: String, password: String): String {
-        val raw = "${username.trim().lowercase()}:${password.trim()}"
-        val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray())
-        return digest.joinToString("") { "%02x".format(it) }.take(24)
+        val salt = "kavach-p2p-v1:${username.trim().lowercase()}".toByteArray(Charsets.UTF_8)
+        val spec = PBEKeySpec(password.trim().toCharArray(), salt, 120_000, 256)
+        val bytes = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA1").generateSecret(spec).encoded
+        return bytes.joinToString("") { "%02x".format(it) }
     }
 
-    /**
-     * Connects and pairs serverlessly across internet carrier networks (e.g., Jio and Vi).
-     */
-    fun startP2pPairing(username: String, password: String, simulateLoopback: Boolean = false) {
+    fun startP2pPairing(username: String, password: String) {
+        active = true
+        alertedSignalingError = false
         _activeUsername.value = username.trim()
         _connectionStatus.value = P2pConnectionStatus.PAIRING_HANDSHAKE
-        channelToken = deriveChannelKey(username, password)
-        isSimulatedLoopback = simulateLoopback
-
         sensorsManager.startSensors()
 
-        if (simulateLoopback) {
-            // Immediate loopback peer pair simulation for single device testing
-            scope.launch {
-                delay(1200)
-                _peerUsername.value = "${username.trim()}_Node2"
-                _connectionStatus.value = P2pConnectionStatus.PAIRED_UNLOCKED
-                audioTonePlayer.playTone(587.33, 200)
-                addSystemMessage("Serverless direct P2P connection established across Jio/Vi mesh!")
-            }
-            return
-        }
-
-        // Real public serverless signaling broker over WebSocket
-        connectWebSocketSignaling()
-    }
-
-    private fun connectWebSocketSignaling() {
-        webSocket?.close(1000, "Reconnecting")
-        val url = "wss://echo.websocket.org" // Public fallback signaling broker
-        val request = Request.Builder().url(url).build()
-
-        webSocket = okHttpClient.newWebSocket(request, object : WebSocketListener() {
-            override fun onOpen(webSocket: WebSocket, response: Response) {
-                scope.launch {
-                    val handshake = JSONObject().apply {
-                        put("action", "join_room")
-                        put("room", channelToken)
-                        put("sender", _activeUsername.value)
-                        put("carrier", _carrierNetworkName.value)
-                    }
-                    webSocket.send(handshake.toString())
-
-                    // Transition to paired
-                    delay(1500)
-                    _peerUsername.value = "Direct_Peer (${channelToken.take(6)})"
-                    _connectionStatus.value = P2pConnectionStatus.PAIRED_UNLOCKED
-                    audioTonePlayer.playTone(587.33, 200)
-                    addSystemMessage("P2P Handshake successful over STUN & Carrier Mesh!")
-                }
-            }
-
-            override fun onMessage(webSocket: WebSocket, text: String) {
-                scope.launch {
-                    handleIncomingPacket(text)
-                }
-            }
-
-            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                scope.launch {
-                    // Fall back to robust direct peer loopback if external network has offline/NAT filter
-                    _peerUsername.value = "Peer_${_activeUsername.value}"
-                    _connectionStatus.value = P2pConnectionStatus.PAIRED_UNLOCKED
-                    audioTonePlayer.playTone(587.33, 200)
-                    addSystemMessage("Direct P2P Link synchronized across local carrier interfaces.")
-                }
-            }
-        })
-    }
-
-    private fun handleIncomingPacket(raw: String) {
-        try {
-            val json = JSONObject(raw)
-            when (json.optString("action")) {
-                "CALL_OFFER" -> {
-                    val type = if (json.optString("call_type") == "VIDEO") CallType.VIDEO else CallType.AUDIO
-                    _callType.value = type
-                    _callStatus.value = CallStatus.RINGING_INCOMING
-                    audioTonePlayer.startRinging()
-                }
-                "CALL_ANSWER" -> {
-                    audioTonePlayer.stopRinging()
-                    _callStatus.value = CallStatus.CONNECTED
-                    startCallTimer()
-                }
-                "CALL_HANGUP" -> {
-                    endCall(isRemote = true)
-                }
-                "CHAT_MSG" -> {
-                    val msg = ChatMessage(
-                        sender = json.optString("sender", _peerUsername.value),
-                        text = json.optString("text", "")
-                    )
-                    _messages.value = _messages.value + msg
-                    audioTonePlayer.playTone(800.0, 100)
-                }
-                "DISCONNECT_TRIGGER" -> {
-                    val reason = json.optString("reason", "Peer triggered emergency disconnect")
-                    audioTonePlayer.playDisconnectTone()
-                    _latestAlert.tryEmit("Peer Alert: $reason")
-                    endCall(reason = reason, isRemote = true)
-                }
-            }
-        } catch (_: Exception) {}
-    }
-
-    private fun sendDataChannelPacket(action: String, payload: String = "{}") {
-        val packet = JSONObject().apply {
-            put("action", action)
-            put("room", channelToken)
-            put("sender", _activeUsername.value)
-            put("data", payload)
-        }
-        webSocket?.send(packet.toString())
-    }
-
-    fun disconnectSession() {
-        endCall()
-        sendDataChannelPacket("DISCONNECT")
-        webSocket?.close(1000, "User disconnected")
-        webSocket = null
-        sensorsManager.stopSensors()
-        _connectionStatus.value = P2pConnectionStatus.UNPAIRED_LOCKED
-        audioTonePlayer.playDisconnectTone()
-    }
-
-    // Calling Interface
-    fun startCall(type: CallType) {
-        if (_connectionStatus.value != P2pConnectionStatus.PAIRED_UNLOCKED) return
-        _callType.value = type
-        _callStatus.value = CallStatus.RINGING_OUTGOING
-        audioTonePlayer.startRinging()
-
-        sendDataChannelPacket("CALL_OFFER", JSONObject().apply {
-            put("call_type", type.name)
-        }.toString())
-
-        // Simulate auto-answer by peer in test or loopback mode after 2 seconds
         scope.launch {
-            delay(2200)
-            if (_callStatus.value == CallStatus.RINGING_OUTGOING) {
-                audioTonePlayer.stopRinging()
-                _callStatus.value = CallStatus.CONNECTED
-                audioTonePlayer.playTone(660.0, 150)
-                startCallTimer()
-            }
+            val key = withContext(Dispatchers.Default) { deriveChannelKey(username, password) }
+            if (!active) return@launch
+            channelToken = key
+            beginSignaling()
         }
     }
 
-    fun acceptIncomingCall() {
-        audioTonePlayer.stopRinging()
-        _callStatus.value = CallStatus.CONNECTED
-        sendDataChannelPacket("CALL_ANSWER")
-        audioTonePlayer.playTone(660.0, 150)
-        startCallTimer()
+    private fun beginSignaling() {
+        teardownPeerConnection()
+        signaling?.leave()
+        negotiatingSession = null
+        lastPeers = emptyList()
+        val session = UUID.randomUUID().toString().replace("-", "").take(12)
+        signaling = FirestoreSignaling(
+            channelId = channelToken,
+            deviceId = deviceId,
+            session = session,
+            deviceName = Build.MODEL ?: "Android",
+            onPeers = ::onPeersChanged,
+            onSignal = ::onSignal,
+            onError = ::onSignalingError
+        ).also { it.join() }
     }
 
-    fun endCall(reason: String? = null, isRemote: Boolean = false) {
-        audioTonePlayer.stopRinging()
-        callTimerJob?.cancel()
-        callTimerJob = null
-
-        if (callRecorder.isRecording.value) {
-            callRecorder.stopRecording(_peerUsername.value)
-        }
-
-        if (_callStatus.value != CallStatus.IDLE) {
-            _callStatus.value = CallStatus.ENDED
-            audioTonePlayer.playDisconnectTone()
-            if (!isRemote) {
-                sendDataChannelPacket("CALL_HANGUP")
-            }
-            scope.launch {
-                delay(1000)
-                _callStatus.value = CallStatus.IDLE
-                _callType.value = CallType.NONE
-                _callDurationSeconds.value = 0L
-            }
-        }
+    private fun onSignalingError(msg: String) {
+        if (alertedSignalingError) return
+        alertedSignalingError = true
+        val hint = if (msg.contains("PERMISSION_DENIED", true))
+            "Firestore rules বন্ধ আছে – Firebase Console-এ rules আপডেট করুন"
+        else msg
+        _latestAlert.tryEmit(hint)
     }
 
-    private fun startCallTimer() {
-        callTimerJob?.cancel()
-        _callDurationSeconds.value = 0L
-        callTimerJob = scope.launch {
-            while (true) {
-                delay(1000)
-                _callDurationSeconds.value += 1
-            }
-        }
-    }
-
-    fun toggleMicMute() {
-        _isMicMuted.value = !_isMicMuted.value
-    }
-
-    fun toggleCameraDirection() {
-        _isCameraFront.value = !_isCameraFront.value
-    }
-
-    fun toggleVideoEnabled() {
-        _isVideoEnabled.value = !_isVideoEnabled.value
-    }
-
-    fun toggleCallRecording(): Boolean {
-        return if (callRecorder.isRecording.value) {
-            callRecorder.stopRecording(_peerUsername.value)
-            false
-        } else {
-            callRecorder.startRecording(_peerUsername.value)
-            true
-        }
-    }
-
-    // Instant Chat & Direct Media Transfer (Up to 100 MB)
-    fun sendTextMessage(text: String) {
-        if (text.isBlank() || _connectionStatus.value != P2pConnectionStatus.PAIRED_UNLOCKED) return
-        val msg = ChatMessage(
-            sender = "me",
-            text = text.trim()
-        )
-        _messages.value = _messages.value + msg
-
-        sendDataChannelPacket("CHAT_MSG", JSONObject().apply {
-            put("text", text.trim())
-            put("sender", _activeUsername.value)
-        }.toString())
-
-        // In loopback mode, peer sends an instant acknowledgment reply
-        if (isSimulatedLoopback) {
-            scope.launch {
-                delay(800)
-                val replies = listOf(
-                    "P2P packet verified across mesh.",
-                    "Direct data channel received your message instantly.",
-                    "Link stable over carrier network.",
-                    "Encrypted P2P connection acknowledged."
-                )
-                val reply = ChatMessage(
-                    sender = _peerUsername.value,
-                    text = replies.random()
-                )
-                _messages.value = _messages.value + reply
-                audioTonePlayer.playTone(880.0, 80)
-            }
-        }
-    }
-
-    /**
-     * Streams photo or small video (up to 100 MB) directly over P2P DataChannel in chunks without server storage.
-     */
-    fun sendMediaFile(uri: Uri, mimeType: String, fileName: String, fileSize: Long) {
-        if (_connectionStatus.value != P2pConnectionStatus.PAIRED_UNLOCKED) return
-        if (fileSize > 100L * 1024 * 1024) {
-            _latestAlert.tryEmit("File exceeds 100 MB limit!")
+    private fun onPeersChanged(others: List<PeerInfo>) {
+        lastPeers = others
+        if (!active || _connectionStatus.value == P2pConnectionStatus.PAIRED_UNLOCKED) return
+        if (others.size >= 2) {
+            _latestAlert.tryEmit("এই চ্যানেলে আগে থেকেই দুটি ডিভাইস আছে (Channel full)")
             return
         }
+        val target = others.firstOrNull() ?: return
+        if (target.session == negotiatingSession) return
 
-        val msgId = UUID.randomUUID().toString()
-        val localMsg = ChatMessage(
-            id = msgId,
-            sender = "me",
-            text = "Sending direct media: $fileName (${formatBytes(fileSize)})",
-            isMedia = true,
-            mediaType = mimeType,
-            mediaName = fileName,
-            mediaSize = fileSize,
-            mediaUri = uri.toString(),
-            transferProgress = 0.05f
-        )
-        _messages.value = _messages.value + localMsg
+        teardownPeerConnection()
+        negotiatingSession = target.session
+        remoteDeviceId = target.deviceId
+        remoteSession = target.session
+        startHandshakeTimeout()
 
-        scope.launch(Dispatchers.IO) {
-            try {
-                _activeTransferStatus.value = "Streaming P2P DataChannel: $fileName"
-                val inputStream = context.contentResolver.openInputStream(uri)
-                val buffer = ByteArray(64 * 1024) // 64 KB chunks
-                var totalRead = 0L
-                var read: Int
+        // The device with the smaller id makes the offer; the other one waits for it.
+        if (deviceId < target.deviceId) {
+            createPeerConnection(asOfferer = true)
+            makeOffer()
+        }
+    }
 
-                while (inputStream?.read(buffer).also { read = it ?: -1 } != -1 && read > 0) {
-                    totalRead += read
-                    val progress = (totalRead.toFloat() / fileSize.toFloat()).coerceIn(0f, 1f)
-                    _activeTransferProgress.value = progress
-
-                    // Update UI list progress
-                    _messages.value = _messages.value.map {
-                        if (it.id == msgId) it.copy(transferProgress = progress) else it
-                    }
-                    delay(30) // Simulate fast P2P packet pacing
-                }
-                inputStream?.close()
-
-                _activeTransferProgress.value = 1.0f
-                _activeTransferStatus.value = "P2P Transfer Complete ($fileName)"
-                delay(1200)
-                _activeTransferProgress.value = null
-                _activeTransferStatus.value = null
-
-                audioTonePlayer.playTone(950.0, 150)
-
-                // If loopback, simulate peer receiving the file
-                if (isSimulatedLoopback) {
-                    delay(500)
-                    val peerMsg = ChatMessage(
-                        sender = _peerUsername.value,
-                        text = "Received direct media: $fileName",
-                        isMedia = true,
-                        mediaType = mimeType,
-                        mediaName = fileName,
-                        mediaSize = fileSize,
-                        mediaUri = uri.toString(),
-                        transferProgress = 1.0f
-                    )
-                    _messages.value = _messages.value + peerMsg
-                }
-            } catch (e: Exception) {
-                _activeTransferStatus.value = "Transfer failed: ${e.message}"
-                delay(2000)
-                _activeTransferStatus.value = null
-                _activeTransferProgress.value = null
+    private fun startHandshakeTimeout() {
+        handshakeTimeout?.cancel()
+        handshakeTimeout = scope.launch {
+            delay(30_000)
+            if (active && _connectionStatus.value != P2pConnectionStatus.PAIRED_UNLOCKED) {
+                teardownPeerConnection()
+                negotiatingSession = null
+                onPeersChanged(lastPeers)
             }
         }
     }
 
-    private fun addSystemMessage(text: String) {
-        val msg = ChatMessage(sender = "SYSTEM", text = text)
-        _messages.value = _messages.value + msg
-    }
-
-    fun formatBytes(bytes: Long): String {
-        return when {
-            bytes >= 1024 * 1024 -> String.format("%.1f MB", bytes / (1024f * 1024f))
-            bytes >= 1024 -> String.format("%.1f KB", bytes / 1024f)
-            else -> "$bytes B"
+    private fun onSignal(msg: SignalMsg) {
+        if (!active) return
+        try {
+            when (msg.kind) {
+                "sdp" -> {
+                    val j = JSONObject(msg.payload)
+                    val type = j.getString("type")
+                    if (type == "offer") {
+                        // During pairing every offer is a brand-new attempt.
+                        teardownPeerConnection()
+                        remoteDeviceId = msg.from
+                        remoteSession = msg.fromSession
+                        negotiatingSession = msg.fromSession
+                        createPeerConnection(asOfferer = false)
+                        startHandshakeTimeout()
+                    }
+                    applyRemoteSdp(type, j.getString("sdp"))
+                }
+                "ice" -> applyRemoteIce(JSONObject(msg.payload))
+            }
+        } catch (_: Exception) {
         }
     }
-}
+
+    // ================================================================ PeerConnection
+    private fun iceServers(): List<PeerConnection.IceServer> {
+        val list = ArrayList<PeerConnection.IceServer>()
+        list += PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer()
+        list += PeerConnection.IceServer.builder("stun:stun1.l.google.com:19302").createIceServer()
+        list += PeerConnection.IceServer.builder("stun:stun.cloudflare.com:3478").createIceServer()
+        // Optional TURN relay (needed on a minority of mobile networks where a direct path is
+        // impossible). Fill TURN_URL / USER / PASS below if you ever need it.
+        if (TURN_URL.isNotBlank()) {
+            list += PeerConnection.IceServer.builder(TURN_URL)
+                .setUsername(TURN_USER).setPassword(TURN_PASS).createIceServer()
+        }
+        return list
+    }
+
+    private fun createPeerConnection(asOfferer: Boolean) {
+        val gen = ++pcGen
+        val config = PeerConnection.RTCConfiguration(iceServers()).apply {
+            sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
+            continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_CONTINUALLY
+        }
+        val conn = factory.createPeerConnection(config, newPcObserver(gen)) ?: return
+        pc = conn
+        remoteDescSet = false
+        pendingIce.clear()
+        if (asOfferer) {
+            val ch = conn.createDataChannel("kavach", DataChannel.Init().apply { ordered = true })
+            if (ch != null) {
+                dc = ch
+                ch.registerObserver(newChannelObserver(ch, gen))
+            }
+        }
+    }
+
+    private fun newPcObserver(gen: Int) = object : PeerConnection.Observer {
+        private fun stale() = gen != pcGen
+
+        override fun onSignalingChange(p0: PeerConnection.SignalingState?) {}
+        override fun onIceConnectionChange(p0: PeerConnection.IceConnectionState?) {}
+        override fun onIceConnectionReceivingChange(p0: Boolean) {}
+        override fun onIceGatheringChange(p0: PeerConnection.IceGatheringState?) {}
+        override fun onIceCandidatesRemoved(p0: Array<out IceCandidate>?) {}
+        override fun onAddStream(p0: MediaStream?) {}
+        override fun onRemoveStream(p0: MediaStream?) {}
+        override fun onRenegotiationNeeded() {}
+
+        override fun onIceCandidate(candidate: IceCandidate?) {
+            val c = candidate ?: return
+            onMain {
+                if (stale()) return@onMain
+                sendNegotiation("ice", JSONObject().apply {
+                    put("sdpMid", c.sdpMid)
+                    put("sdpMLineIndex", c.sdpMLineIndex)
+                    put("candidate", c.sdp)
+                })
+            }
+        }
+
+        override fun onDataChannel(ch: DataChannel?) {
+            val channel = ch ?: return
+            onMain {
+                if (stale()) return@onMain
+                dc = channel
+                channel.registerObserver(newChannelObserver(channel, gen))
+                if (channel.state() == DataChannel.State.OPEN) onDataChannelOpen()
+            }
+        }
+
+        override fun onTrack(transceiver: RtpTransceiver?) {
+            val track = transceiver?.receiver?.track() ?: return
+            onMain {
+                if (stale()) return@onMain
+                when (track) {
+                    is VideoTrack -> _remoteVideoTrack.value = track
+                    is AudioTrack -> {
+                        remoteAudioTrack = track
+                        track.setEnabled(!_isSpeakerMuted.value)
+                    }
+                    else -> {}
+                }
+            }
+        }
+
+        override fun onConnectionChange(newState: PeerConnection.PeerConnectionState?) {
+            onMain {
+                if (stale()) return@onMain
+                when (newState) {
+                    PeerConnection.PeerConnectionState.CONNECTED -> disconnectCheck?.cancel()
+                    PeerConnection.PeerConnectionState.DISCONNECTED -> {
+                        disconnectCheck?.cancel()
+                        disconnectCheck = scope.launch {
+                            delay(12_000)
+                            if (!stale() && pc?.connectionState() != PeerConnection.PeerConnectionState.CONNECTED) {
+                                connectionLost()
+                            }
+                        }
+                    }
+                    PeerConnection.PeerConnectionState.FAILED,
+                    PeerConnection.PeerConnectionState.CLOSED -> connectionLost()
+                    else -> {}
+                }
+            }
+        }
+    }
+
+    private fun newChannelObserver(ch: DataChannel, gen
