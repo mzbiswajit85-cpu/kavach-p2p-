@@ -108,8 +108,10 @@ dependencies {
   implementation(libs.coil.compose)
   implementation(libs.converter.moshi)
   implementation(libs.firebase.ai)
-  // Uncomment to use Firestore:
-  // implementation(libs.firebase.firestore)
+  // Firestore = tiny rendezvous used only for the first WebRTC handshake
+  implementation(libs.firebase.firestore)
+  // Real WebRTC (audio/video calls + data channel for chat & files)
+  implementation(libs.stream.webrtc)
 
   // Uncomment ALL FOUR of the following dependencies together to use Firebase Auth and Google
   // Sign-In via Credential Manager:
