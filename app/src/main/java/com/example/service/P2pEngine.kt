@@ -472,4 +472,685 @@ class P2pEngine(private val context: Context) {
         }
     }
 
-    private fun newChannelObserver(ch: DataChannel, gen
+    private fun newChannelObserver(ch: DataChannel, gen: Int) = object : DataChannel.Observer {
+        override fun onBufferedAmountChange(p0: Long) {}
+
+        override fun onStateChange() {
+            onMain {
+                if (gen != pcGen) return@onMain
+                when (ch.state()) {
+                    DataChannel.State.OPEN -> onDataChannelOpen()
+                    DataChannel.State.CLOSED -> connectionLost()
+                    else -> {}
+                }
+            }
+        }
+
+        override fun onMessage(buffer: DataChannel.Buffer?) {
+            val b = buffer ?: return
+            val bytes = ByteArray(b.data.remaining())
+            b.data.get(bytes)
+            if (b.binary) {
+                scope.launch(fileIo) { handleFileChunk(bytes) }
+            } else {
+                val text = String(bytes, Charsets.UTF_8)
+                try {
+                    val json = JSONObject(text)
+                    if (json.optString("action").startsWith("FILE_")) {
+                        // keep file frames strictly ordered with the binary chunks
+                        scope.launch(fileIo) { handleFileControl(json) }
+                    } else {
+                        onMain { handleControl(json) }
+                    }
+                } catch (_: Exception) {
+                }
+            }
+        }
+    }
+
+    private fun onDataChannelOpen() {
+        if (_connectionStatus.value == P2pConnectionStatus.PAIRED_UNLOCKED) return
+        handshakeTimeout?.cancel()
+        _peerUsername.value = lastPeers.firstOrNull { it.deviceId == remoteDeviceId }?.name ?: "Peer Device"
+        _connectionStatus.value = P2pConnectionStatus.PAIRED_UNLOCKED
+        audioTonePlayer.playTone(587.33, 200)
+        addSystemMessage("সরাসরি P2P কানেকশন চালু হয়েছে ✓  (Direct P2P connected)")
+        // Handshake finished: wipe our footprint from Firestore. Everything now flows directly.
+        signaling?.leave()
+        signaling = null
+    }
+
+    private fun connectionLost() {
+        if (!active) return
+        if (_connectionStatus.value == P2pConnectionStatus.UNPAIRED_LOCKED) return
+        if (_callStatus.value != CallStatus.IDLE) endCall(reason = "Connection lost", isRemote = true)
+        if (_connectionStatus.value == P2pConnectionStatus.PAIRED_UNLOCKED) {
+            addSystemMessage("কানেকশন বিচ্ছিন্ন, আবার পেয়ারিং হচ্ছে… (Reconnecting)")
+        }
+        _connectionStatus.value = P2pConnectionStatus.PAIRING_HANDSHAKE
+        teardownPeerConnection()
+        signaling?.leave()
+        signaling = null
+        reconnectJob?.cancel()
+        reconnectJob = scope.launch {
+            delay(2000)
+            if (active) beginSignaling()
+        }
+    }
+
+    private fun teardownPeerConnection() {
+        pcGen++
+        handshakeTimeout?.cancel()
+        disconnectCheck?.cancel()
+        stopLocalMedia()
+        val oldDc = dc
+        val oldPc = pc
+        dc = null
+        pc = null
+        remoteDescSet = false
+        pendingIce.clear()
+        try { oldDc?.unregisterObserver() } catch (_: Exception) {}
+        try { oldDc?.close() } catch (_: Exception) {}
+        try { oldDc?.dispose() } catch (_: Exception) {}
+        try { oldPc?.close() } catch (_: Exception) {}
+        try { oldPc?.dispose() } catch (_: Exception) {}
+    }
+
+    // ---------------------------------------------------------------- SDP / ICE
+    private fun sdpJson(sd: SessionDescription) = JSONObject().apply {
+        put("type", sd.type.canonicalForm())
+        put("sdp", sd.description)
+    }
+
+    /** Before the DataChannel is open -> Firestore. After it is open -> straight over the channel. */
+    private fun sendNegotiation(kind: String, payload: JSONObject) {
+        val ch = dc
+        val open = try { ch != null && ch.state() == DataChannel.State.OPEN } catch (_: Exception) { false }
+        if (open) {
+            sendControl(kind.uppercase()) { put("payload", payload.toString()) }
+        } else {
+            signaling?.send(remoteDeviceId, remoteSession, kind, payload.toString())
+        }
+    }
+
+    private fun makeOffer() {
+        val conn = pc ?: return
+        conn.createOffer(object : SimpleSdpObserver() {
+            override fun onCreateSuccess(sdp: SessionDescription?) {
+                val sd = sdp ?: return
+                conn.setLocalDescription(SimpleSdpObserver(), sd)
+                onMain { if (pc === conn) sendNegotiation("sdp", sdpJson(sd)) }
+            }
+        }, MediaConstraints())
+    }
+
+    private fun makeAnswer() {
+        val conn = pc ?: return
+        conn.createAnswer(object : SimpleSdpObserver() {
+            override fun onCreateSuccess(sdp: SessionDescription?) {
+                val sd = sdp ?: return
+                conn.setLocalDescription(SimpleSdpObserver(), sd)
+                onMain { if (pc === conn) sendNegotiation("sdp", sdpJson(sd)) }
+            }
+        }, MediaConstraints())
+    }
+
+    private fun applyRemoteSdp(type: String, sdp: String) {
+        val conn = pc ?: return
+        val desc = SessionDescription(SessionDescription.Type.fromCanonicalForm(type), sdp)
+        conn.setRemoteDescription(object : SimpleSdpObserver() {
+            override fun onSetSuccess() {
+                onMain {
+                    if (pc !== conn) return@onMain
+                    remoteDescSet = true
+                    pendingIce.forEach { conn.addIceCandidate(it) }
+                    pendingIce.clear()
+                    if (desc.type == SessionDescription.Type.OFFER) makeAnswer()
+                }
+            }
+        }, desc)
+    }
+
+    private fun applyRemoteIce(j: JSONObject) {
+        val ice = IceCandidate(j.optString("sdpMid"), j.getInt("sdpMLineIndex"), j.getString("candidate"))
+        val conn = pc ?: return
+        if (remoteDescSet) conn.addIceCandidate(ice) else pendingIce += ice
+    }
+
+    // ---------------------------------------------------------------- DataChannel control protocol
+    private fun sendControl(action: String, build: JSONObject.() -> Unit = {}): Boolean {
+        val ch = dc ?: return false
+        return try {
+            if (ch.state() != DataChannel.State.OPEN) return false
+            val o = JSONObject().apply { put("action", action); build() }
+            ch.send(DataChannel.Buffer(ByteBuffer.wrap(o.toString().toByteArray(Charsets.UTF_8)), false))
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun handleControl(json: JSONObject) {
+        try {
+            when (json.optString("action")) {
+                "SDP" -> {
+                    val p = JSONObject(json.getString("payload"))
+                    applyRemoteSdp(p.getString("type"), p.getString("sdp"))
+                }
+                "ICE" -> applyRemoteIce(JSONObject(json.getString("payload")))
+
+                "CALL_OFFER" -> onCallOffer(json)
+                "CALL_ACCEPT" -> onCallAccepted()
+                "CALL_REJECT", "CALL_HANGUP" -> endCall(isRemote = true)
+
+                "CHAT_MSG" -> {
+                    _messages.update {
+                        it + ChatMessage(sender = _peerUsername.value, text = json.optString("text", ""))
+                    }
+                    audioTonePlayer.playTone(800.0, 100)
+                }
+                "DISCONNECT_TRIGGER" -> {
+                    val reason = json.optString("reason", "Peer triggered emergency disconnect")
+                    audioTonePlayer.playDisconnectTone()
+                    _latestAlert.tryEmit("Peer Alert: $reason")
+                    endCall(reason = reason, isRemote = true)
+                }
+                "DISCONNECT" -> connectionLost()
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    // ================================================================ CALLS
+    fun startCall(type: CallType) {
+        if (_connectionStatus.value != P2pConnectionStatus.PAIRED_UNLOCKED) return
+        if (_callStatus.value != CallStatus.IDLE) return
+        _callType.value = type
+        _callStatus.value = CallStatus.RINGING_OUTGOING
+        audioTonePlayer.startRinging()
+        if (!sendControl("CALL_OFFER") { put("call_type", type.name) }) {
+            endCall(reason = "Not connected", isRemote = true)
+            return
+        }
+        // give up after 45 s if nobody picks up
+        ringTimeoutJob?.cancel()
+        ringTimeoutJob = scope.launch {
+            delay(45_000)
+            if (_callStatus.value == CallStatus.RINGING_OUTGOING) endCall()
+        }
+    }
+
+    private fun onCallOffer(json: JSONObject) {
+        val type = if (json.optString("call_type") == "VIDEO") CallType.VIDEO else CallType.AUDIO
+        when (_callStatus.value) {
+            CallStatus.IDLE -> {
+                _callType.value = type
+                _callStatus.value = CallStatus.RINGING_INCOMING
+                audioTonePlayer.startRinging()
+            }
+            CallStatus.RINGING_OUTGOING -> {
+                // Both pressed "call" at the same moment: the smaller device id keeps being the caller.
+                if (remoteDeviceId < deviceId) {
+                    ringTimeoutJob?.cancel()
+                    _callType.value = type
+                    _callStatus.value = CallStatus.RINGING_INCOMING
+                }
+            }
+            else -> sendControl("CALL_REJECT") // busy
+        }
+    }
+
+    fun acceptIncomingCall() {
+        if (_callStatus.value != CallStatus.RINGING_INCOMING) return
+        audioTonePlayer.stopRinging()
+        if (!startLocalMedia(_callType.value == CallType.VIDEO)) {
+            endCall()   // no microphone permission -> reject
+            return
+        }
+        enterCallAudio(_callType.value == CallType.VIDEO)
+        _callStatus.value = CallStatus.CONNECTED
+        sendControl("CALL_ACCEPT")
+        audioTonePlayer.playTone(660.0, 150)
+        startCallTimer()
+    }
+
+    /** We are the caller and the other phone pressed Accept: now send our media + the offer. */
+    private fun onCallAccepted() {
+        if (_callStatus.value != CallStatus.RINGING_OUTGOING) return
+        ringTimeoutJob?.cancel()
+        audioTonePlayer.stopRinging()
+        if (!startLocalMedia(_callType.value == CallType.VIDEO)) {
+            endCall()
+            return
+        }
+        enterCallAudio(_callType.value == CallType.VIDEO)
+        _callStatus.value = CallStatus.CONNECTED
+        audioTonePlayer.playTone(660.0, 150)
+        startCallTimer()
+        makeOffer()
+    }
+
+    fun endCall(reason: String? = null, isRemote: Boolean = false) {
+        val st = _callStatus.value
+        if (st == CallStatus.IDLE || st == CallStatus.ENDED) return
+
+        audioTonePlayer.stopRinging()
+        ringTimeoutJob?.cancel()
+        callTimerJob?.cancel()
+        callTimerJob = null
+        if (callRecorder.isRecording.value) callRecorder.stopRecording(_peerUsername.value)
+
+        if (!isRemote) {
+            sendControl(if (st == CallStatus.RINGING_INCOMING) "CALL_REJECT" else "CALL_HANGUP")
+        }
+        when (st) {
+            CallStatus.RINGING_INCOMING ->
+                addSystemMessage(if (isRemote) "📵 মিসড কল (Missed call)" else "📵 কল রিসিভ করা হয়নি (Call not received)")
+            CallStatus.RINGING_OUTGOING ->
+                addSystemMessage(if (isRemote) "📵 অপর প্রান্ত কল রিসিভ করেনি (Call not answered)" else "কল বাতিল (Call cancelled)")
+            else -> {}
+        }
+
+        stopLocalMedia()
+        _remoteVideoTrack.value = null
+        remoteAudioTrack = null
+        exitCallAudio()
+
+        _callStatus.value = CallStatus.ENDED
+        audioTonePlayer.playDisconnectTone()
+        scope.launch {
+            delay(1000)
+            if (_callStatus.value == CallStatus.ENDED) {
+                _callStatus.value = CallStatus.IDLE
+                _callType.value = CallType.NONE
+                _callDurationSeconds.value = 0L
+            }
+        }
+    }
+
+    private fun startCallTimer() {
+        callTimerJob?.cancel()
+        _callDurationSeconds.value = 0L
+        callTimerJob = scope.launch {
+            while (true) {
+                delay(1000)
+                _callDurationSeconds.value += 1
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- local media
+    private fun hasPermission(p: String) =
+        ContextCompat.checkSelfPermission(appCtx, p) == PackageManager.PERMISSION_GRANTED
+
+    private fun startLocalMedia(video: Boolean): Boolean {
+        val conn = pc ?: return false
+        if (!hasPermission(Manifest.permission.RECORD_AUDIO)) {
+            _latestAlert.tryEmit("মাইক্রোফোনের অনুমতি দিন (Microphone permission needed)")
+            return false
+        }
+        return try {
+            stopLocalMedia()
+            _isMicMuted.value = false
+            _isVideoEnabled.value = true
+
+            val aSource = factory.createAudioSource(MediaConstraints())
+            val aTrack = factory.createAudioTrack("kavach_audio", aSource)
+            aTrack.setEnabled(true)
+            audioSource = aSource
+            localAudioTrack = aTrack
+            conn.addTrack(aTrack, listOf("kavach"))?.let { senders += it }
+
+            if (video) {
+                if (hasPermission(Manifest.permission.CAMERA)) startCamera(conn)
+                else _latestAlert.tryEmit("ক্যামেরার অনুমতি নেই, শুধু অডিও চলবে (Camera permission missing)")
+            }
+            true
+        } catch (e: Exception) {
+            _latestAlert.tryEmit("মিডিয়া চালু করা যায়নি: ${e.message}")
+            false
+        }
+    }
+
+    private fun startCamera(conn: PeerConnection) {
+        val enumerator = Camera2Enumerator(appCtx)
+        val names = enumerator.deviceNames
+        val wantFront = _isCameraFront.value
+        val camName = names.firstOrNull { enumerator.isFrontFacing(it) == wantFront }
+            ?: names.firstOrNull() ?: return
+        val cap = enumerator.createCapturer(camName, null) ?: return
+        val helper = SurfaceTextureHelper.create("KavachCapture", eglBase.eglBaseContext)
+        val vSource = factory.createVideoSource(cap.isScreencast)
+        cap.initialize(helper, appCtx, vSource.capturerObserver)
+        cap.startCapture(960, 540, 24)
+
+        val vTrack = factory.createVideoTrack("kavach_video", vSource)
+        vTrack.setEnabled(true)
+        capturer = cap
+        surfaceHelper = helper
+        videoSource = vSource
+        conn.addTrack(vTrack, listOf("kavach"))?.let { senders += it }
+        _localVideoTrack.value = vTrack
+    }
+
+    private fun stopLocalMedia() {
+        val oldVideoTrack = _localVideoTrack.value
+        _localVideoTrack.value = null          // UI detaches its renderer first
+        val oldAudioTrack = localAudioTrack
+        val oldAudioSource = audioSource
+        val oldVideoSource = videoSource
+        val oldHelper = surfaceHelper
+        val oldCapturer = capturer
+        localAudioTrack = null; audioSource = null
+        videoSource = null; surfaceHelper = null; capturer = null
+
+        val conn = pc
+        senders.forEach { s -> try { conn?.removeTrack(s) } catch (_: Exception) {} }
+        senders.clear()
+        try { oldCapturer?.stopCapture() } catch (_: Exception) {}
+        try { oldAudioTrack?.setEnabled(false) } catch (_: Exception) {}
+        try { oldVideoTrack?.setEnabled(false) } catch (_: Exception) {}
+
+        if (oldAudioTrack != null || oldVideoTrack != null || oldCapturer != null) {
+            scope.launch {
+                delay(500) // let the UI release its renderer before native objects are disposed
+                try { oldVideoTrack?.dispose() } catch (_: Exception) {}
+                try { oldCapturer?.dispose() } catch (_: Exception) {}
+                try { oldVideoSource?.dispose() } catch (_: Exception) {}
+                try { oldHelper?.dispose() } catch (_: Exception) {}
+                try { oldAudioTrack?.dispose() } catch (_: Exception) {}
+                try { oldAudioSource?.dispose() } catch (_: Exception) {}
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun enterCallAudio(video: Boolean) {
+        audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+        _isSpeakerMuted.value = false
+        remoteAudioTrack?.setEnabled(true)
+        setLoud(video)          // video calls start on the loudspeaker, audio calls on the earpiece
+    }
+
+    @Suppress("DEPRECATION")
+    private fun exitCallAudio() {
+        try {
+            audioManager.isSpeakerphoneOn = false
+            audioManager.mode = AudioManager.MODE_NORMAL
+        } catch (_: Exception) {}
+        _isLoudspeaker.value = false
+        _isSpeakerMuted.value = false
+    }
+
+    @Suppress("DEPRECATION")
+    private fun setLoud(on: Boolean) {
+        audioManager.isSpeakerphoneOn = on
+        _isLoudspeaker.value = on
+    }
+
+    // ---------------------------------------------------------------- in-call toggles
+    fun toggleMicMute() {
+        val mute = !_isMicMuted.value
+        _isMicMuted.value = mute
+        localAudioTrack?.setEnabled(!mute)
+    }
+
+    fun toggleCameraDirection() {
+        capturer?.switchCamera(null)
+        _isCameraFront.value = !_isCameraFront.value
+    }
+
+    fun toggleVideoEnabled() {
+        val on = !_isVideoEnabled.value
+        _isVideoEnabled.value = on
+        _localVideoTrack.value?.setEnabled(on)
+    }
+
+    /** Audio call: earpiece <-> loudspeaker. */
+    fun toggleLoudspeaker() {
+        setLoud(!_isLoudspeaker.value)
+    }
+
+    /** Video call: "speaker off" – silences the other person's voice on this phone. */
+    fun toggleSpeakerMute() {
+        val mute = !_isSpeakerMuted.value
+        _isSpeakerMuted.value = mute
+        remoteAudioTrack?.setEnabled(!mute)
+    }
+
+    fun toggleCallRecording(): Boolean {
+        return if (callRecorder.isRecording.value) {
+            callRecorder.stopRecording(_peerUsername.value)
+            false
+        } else {
+            callRecorder.startRecording(_peerUsername.value)
+            true
+        }
+    }
+
+    // ================================================================ DISCONNECT
+    fun disconnectSession() {
+        active = false
+        reconnectJob?.cancel()
+        endCall()
+        sendControl("DISCONNECT")
+        teardownPeerConnection()
+        signaling?.leave()
+        signaling = null
+        sensorsManager.stopSensors()
+        _connectionStatus.value = P2pConnectionStatus.UNPAIRED_LOCKED
+        _messages.value = emptyList()
+        audioTonePlayer.playDisconnectTone()
+    }
+
+    // ================================================================ CHAT
+    fun sendTextMessage(text: String) {
+        if (text.isBlank() || _connectionStatus.value != P2pConnectionStatus.PAIRED_UNLOCKED) return
+        val clean = text.trim()
+        if (sendControl("CHAT_MSG") { put("text", clean) }) {
+            _messages.update { it + ChatMessage(sender = "me", text = clean) }
+        } else {
+            _latestAlert.tryEmit("মেসেজ পাঠানো যায়নি (Message not sent)")
+        }
+    }
+
+    // ================================================================ FILES (real, chunked over DataChannel)
+    /** Sends a photo/video/file (up to 100 MB) straight to the other phone in 16 KB chunks. */
+    fun sendMediaFile(uri: Uri, mimeType: String, fileName: String, fileSize: Long) {
+        if (_connectionStatus.value != P2pConnectionStatus.PAIRED_UNLOCKED) return
+        val ch = dc ?: return
+
+        var size = fileSize
+        if (size <= 0) {
+            size = try {
+                appCtx.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: 0L
+            } catch (_: Exception) { 0L }
+        }
+        if (size <= 0) {
+            _latestAlert.tryEmit("ফাইলের সাইজ জানা যায়নি")
+            return
+        }
+        if (size > MAX_FILE_BYTES) {
+            _latestAlert.tryEmit("File exceeds 100 MB limit!")
+            return
+        }
+
+        val msgId = UUID.randomUUID().toString()
+        _messages.update {
+            it + ChatMessage(
+                id = msgId, sender = "me",
+                text = "Sending: $fileName (${formatBytes(size)})",
+                isMedia = true, mediaType = mimeType, mediaName = fileName,
+                mediaSize = size, mediaUri = uri.toString(), transferProgress = 0f
+            )
+        }
+
+        val total = size
+        scope.launch(Dispatchers.IO) {
+            try {
+                val input = appCtx.contentResolver.openInputStream(uri) ?: throw IOException("cannot open file")
+                _activeTransferStatus.value = "Sending: $fileName"
+                _activeTransferProgress.value = 0f
+                sendControl("FILE_START") {
+                    put("id", msgId); put("name", fileName); put("mime", mimeType); put("size", total)
+                }
+                val buffer = ByteArray(CHUNK_BYTES)
+                var sent = 0L
+                var lastPct = -1
+                input.use { stream ->
+                    while (true) {
+                        val read = stream.read(buffer)
+                        if (read <= 0) break
+                        // back-pressure: don't flood the channel's send buffer
+                        while (ch.bufferedAmount() > MAX_BUFFERED_BYTES) {
+                            if (_connectionStatus.value != P2pConnectionStatus.PAIRED_UNLOCKED) throw IOException("connection lost")
+                            delay(5)
+                        }
+                        if (!ch.send(DataChannel.Buffer(ByteBuffer.wrap(buffer, 0, read), true))) {
+                            throw IOException("send failed")
+                        }
+                        sent += read
+                        val pct = (sent * 100 / total).toInt()
+                        if (pct != lastPct) {
+                            lastPct = pct
+                            val p = (sent.toFloat() / total).coerceIn(0f, 1f)
+                            _activeTransferProgress.value = p
+                            updateMessage(msgId) { it.copy(transferProgress = p) }
+                        }
+                    }
+                }
+                sendControl("FILE_END") { put("id", msgId) }
+                updateMessage(msgId) { it.copy(transferProgress = 1f, text = "Sent: $fileName (${formatBytes(total)})") }
+                _activeTransferStatus.value = "Transfer complete: $fileName"
+                audioTonePlayer.playTone(950.0, 150)
+                delay(1200)
+            } catch (e: Exception) {
+                updateMessage(msgId) { it.copy(text = "Failed: $fileName") }
+                _activeTransferStatus.value = "Transfer failed: ${e.message}"
+                delay(2000)
+            } finally {
+                _activeTransferStatus.value = null
+                _activeTransferProgress.value = null
+            }
+        }
+    }
+
+    // --- receiving side (always runs on the single ordered fileIo thread)
+    private var rxId: String? = null
+    private var rxOut: FileOutputStream? = null
+    private var rxFile: File? = null
+    private var rxSize = 0L
+    private var rxGot = 0L
+    private var rxName = ""
+    private var rxLastPct = -1
+
+    private fun handleFileControl(json: JSONObject) {
+        try {
+            when (json.optString("action")) {
+                "FILE_START" -> {
+                    closeRx()
+                    val size = json.optLong("size", 0L)
+                    if (size <= 0 || size > MAX_FILE_BYTES) return
+                    val dir = File(appCtx.filesDir, "received").apply { mkdirs() }
+                    val safe = json.optString("name", "file").replace(Regex("[^A-Za-z0-9._-]"), "_")
+                    val file = File(dir, "${System.currentTimeMillis()}_$safe")
+                    rxId = json.getString("id")
+                    rxFile = file
+                    rxOut = FileOutputStream(file)
+                    rxSize = size; rxGot = 0L; rxLastPct = -1
+                    rxName = json.optString("name", "file")
+                    val mime = json.optString("mime", "application/octet-stream")
+                    _messages.update {
+                        it + ChatMessage(
+                            id = rxId!!, sender = _peerUsername.value,
+                            text = "Receiving: $rxName (${formatBytes(size)})",
+                            isMedia = true, mediaType = mime, mediaName = rxName,
+                            mediaSize = size, mediaUri = null, transferProgress = 0f
+                        )
+                    }
+                    _activeTransferStatus.value = "Receiving: $rxName"
+                    _activeTransferProgress.value = 0f
+                }
+                "FILE_END" -> {
+                    val id = rxId
+                    val file = rxFile
+                    val complete = rxGot == rxSize
+                    closeRx()
+                    if (id != null && file != null) {
+                        val uriStr = if (complete) Uri.fromFile(file).toString() else null
+                        updateMessage(id) {
+                            it.copy(
+                                transferProgress = if (complete) 1f else it.transferProgress,
+                                mediaUri = uriStr,
+                                text = if (complete) "Received: ${it.mediaName} (${formatBytes(it.mediaSize)})"
+                                else "Incomplete: ${it.mediaName}"
+                            )
+                        }
+                        if (complete) audioTonePlayer.playTone(950.0, 150)
+                    }
+                    _activeTransferStatus.value = null
+                    _activeTransferProgress.value = null
+                }
+            }
+        } catch (_: Exception) {
+            closeRx()
+        }
+    }
+
+    private fun handleFileChunk(bytes: ByteArray) {
+        val out = rxOut ?: return
+        val id = rxId ?: return
+        try {
+            if (rxGot + bytes.size > rxSize) { closeRx(); return }   // more data than announced -> abort
+            out.write(bytes)
+            rxGot += bytes.size
+            val pct = (rxGot * 100 / rxSize).toInt()
+            if (pct != rxLastPct) {
+                rxLastPct = pct
+                val p = (rxGot.toFloat() / rxSize).coerceIn(0f, 1f)
+                _activeTransferProgress.value = p
+                updateMessage(id) { it.copy(transferProgress = p) }
+            }
+        } catch (_: Exception) {
+            closeRx()
+        }
+    }
+
+    private fun closeRx() {
+        try { rxOut?.flush(); rxOut?.close() } catch (_: Exception) {}
+        rxOut = null
+    }
+
+    private fun updateMessage(id: String, change: (ChatMessage) -> ChatMessage) {
+        _messages.update { list -> list.map { if (it.id == id) change(it) else it } }
+    }
+
+    private fun addSystemMessage(text: String) {
+        _messages.update { it + ChatMessage(sender = "SYSTEM", text = text) }
+    }
+
+    fun formatBytes(bytes: Long): String {
+        return when {
+            bytes >= 1024 * 1024 -> String.format("%.1f MB", bytes / (1024f * 1024f))
+            bytes >= 1024 -> String.format("%.1f KB", bytes / 1024f)
+            else -> "$bytes B"
+        }
+    }
+
+    private open class SimpleSdpObserver : SdpObserver {
+        override fun onCreateSuccess(sdp: SessionDescription?) {}
+        override fun onSetSuccess() {}
+        override fun onCreateFailure(error: String?) {}
+        override fun onSetFailure(error: String?) {}
+    }
+
+    companion object {
+        private const val MAX_FILE_BYTES = 100L * 1024 * 1024
+        private const val CHUNK_BYTES = 16 * 1024
+        private const val MAX_BUFFERED_BYTES = 1L * 1024 * 1024
+
+        // Optional TURN relay. Leave blank to use direct (STUN) connections only.
+        private const val TURN_URL = ""        // e.g. "turn:your-turn-host:3478"
+        private const val TURN_USER = ""
+        private const val TURN_PASS = ""
+    }
+}
