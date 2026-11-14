@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "164436422924",
+    "project_id": "kavach-p2p",
+    "storage_bucket": "kavach-p2p.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:164436422924:android:8165c4616dcf813b28d929",
+        "android_client_info": {
+          "package_name": "com.aistudio.kavachp2p.rzvmq"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDSsLOb6iQOOp6-nT2B9oHCcYGPFx1BrqE"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Kavach P2P",
+  "description": "Serverless peer-to-peer communication app with credential pairing, real-time audio/video calls, instant chat, direct 100MB media sharing, and multi-sensor emergency disconnect triggers.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
