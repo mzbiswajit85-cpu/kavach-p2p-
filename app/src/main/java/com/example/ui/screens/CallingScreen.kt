@@ -1,10 +1,9 @@
 package com.example.ui.screens
 
-import android.view.ViewGroup
-import androidx.camera.core.CameraSelector
-import androidx.camera.core.Preview
-import androidx.camera.lifecycle.ProcessCameraProvider
-import androidx.camera.view.PreviewView
+import org.webrtc.EglBase
+import org.webrtc.RendererCommon
+import org.webrtc.SurfaceViewRenderer
+import org.webrtc.VideoTrack
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -42,6 +41,9 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.PhoneInTalk
+import androidx.compose.material.icons.filled.VolumeOff
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.VideocamOff
 import androidx.compose.material.icons.filled.VoiceChat
@@ -68,7 +70,6 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -76,7 +77,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.content.ContextCompat
 import com.example.model.AppStrings
 import com.example.model.CallStatus
 import com.example.model.CallType
@@ -104,6 +104,10 @@ fun CallingScreen(
     val isMicMuted by p2pEngine.isMicMuted.collectAsState()
     val isCameraFront by p2pEngine.isCameraFront.collectAsState()
     val isVideoEnabled by p2pEngine.isVideoEnabled.collectAsState()
+    val isLoudspeaker by p2pEngine.isLoudspeaker.collectAsState()
+    val isSpeakerMuted by p2pEngine.isSpeakerMuted.collectAsState()
+    val localVideo by p2pEngine.localVideoTrack.collectAsState()
+    val remoteVideo by p2pEngine.remoteVideoTrack.collectAsState()
     val callDuration by p2pEngine.callDurationSeconds.collectAsState()
     val peerName by p2pEngine.peerUsername.collectAsState()
     val carrierName by p2pEngine.carrierNetworkName.collectAsState()
@@ -130,6 +134,11 @@ fun CallingScreen(
                         isMicMuted = isMicMuted,
                         isCameraFront = isCameraFront,
                         isVideoEnabled = isVideoEnabled,
+                        isSpeakerMuted = isSpeakerMuted,
+                        localVideo = localVideo,
+                        remoteVideo = remoteVideo,
+                        eglContext = p2pEngine.eglBaseContext,
+                        onToggleSpeakerMute = { p2pEngine.toggleSpeakerMute() },
                         onToggleMic = { p2pEngine.toggleMicMute() },
                         onSwitchCamera = { p2pEngine.toggleCameraDirection() },
                         onToggleVideo = { p2pEngine.toggleVideoEnabled() },
@@ -142,6 +151,8 @@ fun CallingScreen(
                         durationSeconds = callDuration,
                         isMicMuted = isMicMuted,
                         isRecording = isRecording,
+                        isLoudspeaker = isLoudspeaker,
+                        onToggleLoudspeaker = { p2pEngine.toggleLoudspeaker() },
                         onToggleMic = { p2pEngine.toggleMicMute() },
                         onToggleRecord = { p2pEngine.toggleCallRecording() },
                         onEndCall = { p2pEngine.endCall() },
@@ -652,6 +663,8 @@ private fun ActiveAudioCallView(
     durationSeconds: Long,
     isMicMuted: Boolean,
     isRecording: Boolean,
+    isLoudspeaker: Boolean,
+    onToggleLoudspeaker: () -> Unit,
     onToggleMic: () -> Unit,
     onToggleRecord: () -> Unit,
     onEndCall: () -> Unit,
@@ -775,6 +788,32 @@ private fun ActiveAudioCallView(
                     )
                 }
 
+                // Earpiece <-> Loudspeaker toggle
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    IconButton(
+                        onClick = onToggleLoudspeaker,
+                        colors = IconButtonDefaults.iconButtonColors(
+                            containerColor = if (isLoudspeaker) EmeraldGreen else DarkSurfaceElevated
+                        ),
+                        modifier = Modifier
+                            .size(56.dp)
+                            .testTag("loudspeaker_toggle_btn")
+                    ) {
+                        Icon(
+                            imageVector = if (isLoudspeaker) Icons.Default.VolumeUp else Icons.Default.PhoneInTalk,
+                            contentDescription = "Speaker",
+                            tint = Color.White,
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = if (isLoudspeaker) AppStrings.get(currentLanguage, "speaker_loud") else AppStrings.get(currentLanguage, "speaker_ear"),
+                        color = TextSecondary,
+                        fontSize = 11.sp
+                    )
+                }
+
                 // Call Recording toggle
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     IconButton(
@@ -841,6 +880,11 @@ private fun ActiveVideoCallView(
     isMicMuted: Boolean,
     isCameraFront: Boolean,
     isVideoEnabled: Boolean,
+    isSpeakerMuted: Boolean,
+    localVideo: VideoTrack?,
+    remoteVideo: VideoTrack?,
+    eglContext: EglBase.Context,
+    onToggleSpeakerMute: () -> Unit,
     onToggleMic: () -> Unit,
     onSwitchCamera: () -> Unit,
     onToggleVideo: () -> Unit,
@@ -858,27 +902,44 @@ private fun ActiveVideoCallView(
             .fillMaxSize()
             .testTag("active_video_call_view")
     ) {
-        // Main camera / peer video view
-        if (isVideoEnabled) {
-            CameraXPreview(
-                isFrontCamera = isCameraFront,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clip(RoundedCornerShape(16.dp))
+        // Main view = the OTHER person's live video
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(RoundedCornerShape(16.dp))
+                .background(Color(0xFF0F0F14)),
+            contentAlignment = Alignment.Center
+        ) {
+            WebRtcVideoView(
+                track = remoteVideo,
+                eglContext = eglContext,
+                mirror = false,
+                overlay = false,
+                modifier = Modifier.fillMaxSize()
             )
-        } else {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color(0xFF0F0F14)),
-                contentAlignment = Alignment.Center
-            ) {
+            if (remoteVideo == null) {
                 Text(
-                    text = "Video Paused",
+                    text = AppStrings.get(currentLanguage, "waiting_video"),
                     color = TextMuted,
                     fontSize = 16.sp
                 )
             }
+        }
+
+        // Small self-view (picture-in-picture)
+        if (isVideoEnabled && localVideo != null) {
+            WebRtcVideoView(
+                track = localVideo,
+                eglContext = eglContext,
+                mirror = isCameraFront,
+                overlay = true,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 64.dp, end = 12.dp)
+                    .size(width = 100.dp, height = 140.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .border(1.dp, Color.White.copy(alpha = 0.3f), RoundedCornerShape(12.dp))
+            )
         }
 
         // Top Status Header (Timer & Peer Name)
@@ -954,6 +1015,24 @@ private fun ActiveVideoCallView(
                 )
             }
 
+            // Speaker off (mutes the other person's voice on this phone)
+            IconButton(
+                onClick = onToggleSpeakerMute,
+                colors = IconButtonDefaults.iconButtonColors(
+                    containerColor = if (isSpeakerMuted) NeonRed else Color(0xFF222230)
+                ),
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("speaker_mute_side_btn")
+            ) {
+                Icon(
+                    imageVector = if (isSpeakerMuted) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
+                    contentDescription = "Speaker",
+                    tint = Color.White,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+
             // Video on/off toggle
             IconButton(
                 onClick = onToggleVideo,
@@ -1007,60 +1086,38 @@ private fun ActiveVideoCallView(
 }
 
 /**
- * CameraX Preview for Live Front & Back Video
+ * Renders a WebRTC video track (remote or local) with hardware-accelerated SurfaceViewRenderer.
  */
 @Composable
-fun CameraXPreview(
-    isFrontCamera: Boolean,
+fun WebRtcVideoView(
+    track: VideoTrack?,
+    eglContext: EglBase.Context,
+    mirror: Boolean,
+    overlay: Boolean,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val previewView = remember {
-        PreviewView(context).apply {
-            layoutParams = ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
+    val renderer = remember {
+        SurfaceViewRenderer(context).apply {
+            setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL)
+            setEnableHardwareScaler(true)
+            if (overlay) setZOrderMediaOverlay(true)
         }
     }
 
-    DisposableEffect(isFrontCamera) {
-        val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
-        cameraProviderFuture.addListener({
-            try {
-                val cameraProvider = cameraProviderFuture.get()
-                val preview = Preview.Builder().build().also {
-                    it.setSurfaceProvider(previewView.surfaceProvider)
-                }
-
-                val cameraSelector = if (isFrontCamera) {
-                    CameraSelector.DEFAULT_FRONT_CAMERA
-                } else {
-                    CameraSelector.DEFAULT_BACK_CAMERA
-                }
-
-                cameraProvider.unbindAll()
-                cameraProvider.bindToLifecycle(
-                    lifecycleOwner,
-                    cameraSelector,
-                    preview
-                )
-            } catch (_: Exception) {
-                // Graceful fallback if camera hardware is unavailable
-            }
-        }, ContextCompat.getMainExecutor(context))
-
-        onDispose {
-            try {
-                val cameraProvider = cameraProviderFuture.get()
-                cameraProvider.unbindAll()
-            } catch (_: Exception) {}
-        }
+    // init first, release last (effects are disposed in reverse order)
+    DisposableEffect(renderer) {
+        renderer.init(eglContext, null)
+        onDispose { try { renderer.release() } catch (_: Exception) {} }
+    }
+    DisposableEffect(renderer, track) {
+        track?.let { try { it.addSink(renderer) } catch (_: Exception) {} }
+        onDispose { track?.let { try { it.removeSink(renderer) } catch (_: Exception) {} } }
     }
 
     AndroidView(
-        factory = { previewView },
+        factory = { renderer },
+        update = { it.setMirror(mirror) },
         modifier = modifier
     )
 }
