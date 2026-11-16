@@ -247,7 +247,7 @@ private fun CallingDashboardView(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = if (isPaired) "Mesh: $carrierName • Peer: $peerName" else "Core Rule: Locked until internet P2P pairing is established.",
+                        text = if (isPaired) "পেয়ারিং সফল: ${android.os.Build.MODEL} ↔ $peerName" else "Core Rule: Locked until internet P2P pairing is established.",
                         color = TextSecondary,
                         fontSize = 11.sp
                     )
