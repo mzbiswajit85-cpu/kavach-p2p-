@@ -86,7 +86,6 @@ fun MainDashboardScreen(
     var selectedTab by remember { mutableIntStateOf(0) }
     val connectionStatus by p2pEngine.connectionStatus.collectAsState()
     val isPaired = connectionStatus == P2pConnectionStatus.PAIRED_UNLOCKED
-    val carrierName by p2pEngine.carrierNetworkName.collectAsState()
     val peerName by p2pEngine.peerUsername.collectAsState()
 
     var activeAlertText by remember { mutableStateOf<String?>(null) }
@@ -146,7 +145,7 @@ fun MainDashboardScreen(
                                 fontFamily = FontFamily.Monospace
                             )
                             Text(
-                                text = if (isPaired) "P2P Active • $peerName" else "Mesh: $carrierName (Locked)",
+                                text = if (isPaired) "পেয়ারিং সফল: ${android.os.Build.MODEL} ↔ $peerName" else "পেয়ারিং হয়নি (Locked)",
                                 color = if (isPaired) EmeraldGreen else TextMuted,
                                 fontSize = 11.sp
                             )
