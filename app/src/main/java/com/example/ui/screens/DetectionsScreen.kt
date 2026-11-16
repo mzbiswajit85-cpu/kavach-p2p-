@@ -32,6 +32,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -73,6 +75,9 @@ fun DetectionsScreen(
     val currentAcc by p2pEngine.sensorsManager.currentAcceleration.collectAsState()
     val currentDb by p2pEngine.sensorsManager.currentDecibel.collectAsState()
     val detectionLogs by p2pEngine.detectionLogs.collectAsState()
+    val dropOn by p2pEngine.sensorsManager.dropEnabled.collectAsState()
+    val angryOn by p2pEngine.sensorsManager.angryEnabled.collectAsState()
+    val powerOn by p2pEngine.sensorsManager.powerEnabled.collectAsState()
 
     Column(
         modifier = Modifier
@@ -138,7 +143,9 @@ fun DetectionsScreen(
                     progressValue = (currentAcc / 30f).coerceIn(0f, 1f),
                     testButtonLabel = AppStrings.get(currentLanguage, "test_drop"),
                     testTag = "trigger_drop_test_btn",
-                    onTestTrigger = { p2pEngine.sensorsManager.simulateMobileDrop() }
+                    onTestTrigger = { p2pEngine.sensorsManager.simulateMobileDrop() },
+                    isOn = dropOn,
+                    onToggle = { p2pEngine.sensorsManager.setDropEnabled(it) }
                 )
             }
 
@@ -153,7 +160,9 @@ fun DetectionsScreen(
                     progressValue = ((currentDb - 20f) / 80f).coerceIn(0f, 1f),
                     testButtonLabel = AppStrings.get(currentLanguage, "test_angry"),
                     testTag = "trigger_angry_tone_btn",
-                    onTestTrigger = { p2pEngine.sensorsManager.simulateAngryTone() }
+                    onTestTrigger = { p2pEngine.sensorsManager.simulateAngryTone() },
+                    isOn = angryOn,
+                    onToggle = { p2pEngine.sensorsManager.setAngryEnabled(it) }
                 )
             }
 
@@ -168,7 +177,9 @@ fun DetectionsScreen(
                     progressValue = 1.0f,
                     testButtonLabel = AppStrings.get(currentLanguage, "test_power"),
                     testTag = "trigger_power_press_btn",
-                    onTestTrigger = { p2pEngine.sensorsManager.simulatePowerPress() }
+                    onTestTrigger = { p2pEngine.sensorsManager.simulatePowerPress() },
+                    isOn = powerOn,
+                    onToggle = { p2pEngine.sensorsManager.setPowerEnabled(it) }
                 )
             }
 
@@ -236,7 +247,9 @@ private fun DetectionCard(
     progressValue: Float,
     testButtonLabel: String,
     testTag: String,
-    onTestTrigger: () -> Unit
+    onTestTrigger: () -> Unit,
+    isOn: Boolean,
+    onToggle: (Boolean) -> Unit
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -285,13 +298,29 @@ private fun DetectionCard(
                     }
                 }
 
-                if (!isPaired) {
-                    Icon(
-                        imageVector = Icons.Default.Lock,
-                        contentDescription = "Locked",
-                        tint = TextMuted,
-                        modifier = Modifier.size(18.dp)
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Switch(
+                        checked = isOn,
+                        onCheckedChange = onToggle,
+                        colors = SwitchDefaults.colors(
+                            checkedTrackColor = EmeraldGreen,
+                            uncheckedTrackColor = Color(0xFF3A3A48)
+                        )
                     )
+                    Text(
+                        text = if (isOn) "ON" else "OFF",
+                        color = if (isOn) EmeraldGreen else TextMuted,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    if (!isPaired) {
+                        Icon(
+                            imageVector = Icons.Default.Lock,
+                            contentDescription = "Locked",
+                            tint = TextMuted,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
                 }
             }
 
@@ -299,7 +328,7 @@ private fun DetectionCard(
 
             // Real-time telemetry gauge
             Text(
-                text = telemetryText,
+                text = if (isOn) telemetryText else "Detection OFF (switched off by you)",
                 color = if (isPaired) EmeraldGreen else TextMuted,
                 fontSize = 11.sp,
                 fontFamily = FontFamily.Monospace,
@@ -321,7 +350,7 @@ private fun DetectionCard(
             // Manual Test Trigger Button
             Button(
                 onClick = onTestTrigger,
-                enabled = isPaired,
+                enabled = isPaired && isOn,
                 shape = RoundedCornerShape(10.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = Color(0xFF280B0B),
