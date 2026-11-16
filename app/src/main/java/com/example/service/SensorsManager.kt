@@ -12,6 +12,7 @@ import android.hardware.SensorManager
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.provider.Settings
 import com.example.model.DetectionLog
 import com.example.model.DetectionTriggerType
 import kotlinx.coroutines.CoroutineScope
@@ -48,6 +49,39 @@ class SensorsManager(private val context: Context) : SensorEventListener {
     private val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
     private val accelerometer = sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
 
+    // ON/OFF switches (saved on the phone)
+    private val prefs = context.getSharedPreferences("kavach_detection", Context.MODE_PRIVATE)
+    private val _dropEnabled = MutableStateFlow(prefs.getBoolean("drop", true))
+    val dropEnabled: StateFlow<Boolean> = _dropEnabled.asStateFlow()
+    private val _angryEnabled = MutableStateFlow(prefs.getBoolean("angry", true))
+    val angryEnabled: StateFlow<Boolean> = _angryEnabled.asStateFlow()
+    private val _powerEnabled = MutableStateFlow(prefs.getBoolean("power", true))
+    val powerEnabled: StateFlow<Boolean> = _powerEnabled.asStateFlow()
+    private var sensorsRunning = false
+
+    // Last time the user touched the screen / screen turned on (used to tell a deliberate
+    // power-button press from the automatic screen timeout)
+    @Volatile private var lastInteractionAt = System.currentTimeMillis()
+    fun noteUserInteraction() { lastInteractionAt = System.currentTimeMillis() }
+
+    fun setDropEnabled(on: Boolean) {
+        _dropEnabled.value = on
+        prefs.edit().putBoolean("drop", on).apply()
+    }
+
+    fun setAngryEnabled(on: Boolean) {
+        _angryEnabled.value = on
+        prefs.edit().putBoolean("angry", on).apply()
+        if (sensorsRunning) {
+            if (on) startAngryToneMonitor() else stopAngryToneMonitor()
+        }
+    }
+
+    fun setPowerEnabled(on: Boolean) {
+        _powerEnabled.value = on
+        prefs.edit().putBoolean("power", on).apply()
+    }
+
     private var inFreefallWindow = false
     private var freefallTimestamp = 0L
 
@@ -55,19 +89,22 @@ class SensorsManager(private val context: Context) : SensorEventListener {
     private var screenOffReceiver: BroadcastReceiver? = null
 
     fun startSensors() {
+        sensorsRunning = true
         // 1. Accelerometer for drop detection
         accelerometer?.let {
             sensorManager?.registerListener(this, it, SensorManager.SENSOR_DELAY_UI)
         }
 
         // 2. Screen off receiver for intentional power press
+        lastInteractionAt = System.currentTimeMillis()
         registerScreenOffReceiver()
 
-        // 3. Audio level monitor for angry tone
-        startAngryToneMonitor()
+        // 3. Audio level monitor for angry tone (only if switched ON)
+        if (_angryEnabled.value) startAngryToneMonitor()
     }
 
     fun stopSensors() {
+        sensorsRunning = false
         try {
             sensorManager?.unregisterListener(this)
         } catch (_: Exception) {}
@@ -108,16 +145,33 @@ class SensorsManager(private val context: Context) : SensorEventListener {
         if (screenOffReceiver != null) return
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
-                if (intent?.action == Intent.ACTION_SCREEN_OFF) {
-                    triggerDetection(
-                        DetectionTriggerType.POWER_BUTTON_PRESS,
-                        "Hardware Power Button pressed (Intent.ACTION_SCREEN_OFF)",
-                        "Power Key Event"
-                    )
+                when (intent?.action) {
+                    Intent.ACTION_SCREEN_ON -> lastInteractionAt = System.currentTimeMillis()
+                    Intent.ACTION_SCREEN_OFF -> {
+                        val timeout = try {
+                            Settings.System.getInt(
+                                this@SensorsManager.context.contentResolver,
+                                Settings.System.SCREEN_OFF_TIMEOUT, 30000
+                            ).toLong()
+                        } catch (_: Exception) { 30000L }
+                        val idle = System.currentTimeMillis() - lastInteractionAt
+                        // Automatic timeout turns the screen off after ~'timeout' ms of no touch.
+                        // Screen going off clearly EARLIER than that = deliberate power-button press.
+                        if (idle < timeout - 3000L) {
+                            triggerDetection(
+                                DetectionTriggerType.POWER_BUTTON_PRESS,
+                                "Power button pressed while screen was in use",
+                                "Power Key Event"
+                            )
+                        }
+                    }
                 }
             }
         }
-        val filter = IntentFilter(Intent.ACTION_SCREEN_OFF)
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+        }
         context.registerReceiver(receiver, filter)
         screenOffReceiver = receiver
     }
@@ -205,6 +259,13 @@ class SensorsManager(private val context: Context) : SensorEventListener {
     }
 
     fun triggerDetection(type: DetectionTriggerType, description: String, value: String) {
+        val allowed = when (type) {
+            DetectionTriggerType.MOBILE_DROP -> _dropEnabled.value
+            DetectionTriggerType.ANGRY_TONE -> _angryEnabled.value
+            DetectionTriggerType.POWER_BUTTON_PRESS -> _powerEnabled.value
+            else -> true
+        }
+        if (!allowed) return
         val log = DetectionLog(type = type, description = description, value = value)
         _detectionEvents.tryEmit(log)
     }
