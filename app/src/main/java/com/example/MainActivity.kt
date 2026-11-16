@@ -85,8 +85,7 @@ fun KavachApp(
         permissionLauncher.launch(
             arrayOf(
                 Manifest.permission.CAMERA,
-                Manifest.permission.RECORD_AUDIO,
-                Manifest.permission.READ_PHONE_STATE
+                Manifest.permission.RECORD_AUDIO
             )
         )
     }
