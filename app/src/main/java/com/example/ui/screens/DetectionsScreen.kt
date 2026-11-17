@@ -48,6 +48,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.AppStrings
+import com.example.model.UiText
 import com.example.model.DetectionTriggerType
 import com.example.model.IndianLanguage
 import com.example.model.P2pConnectionStatus
@@ -109,13 +110,13 @@ fun DetectionsScreen(
                 Spacer(modifier = Modifier.width(10.dp))
                 Column {
                     Text(
-                        text = if (isPaired) "Sensor Guard Active" else AppStrings.get(currentLanguage, "status_unpaired"),
+                        text = if (isPaired) UiText.get(currentLanguage, "sensor_guard") else AppStrings.get(currentLanguage, "status_unpaired"),
                         color = if (isPaired) EmeraldGreen else NeonRedBright,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = if (isPaired) "All 3 emergency triggers armed: Drop, Angry Tone, Power Disconnect" else "Sensors locked until direct P2P connection is established.",
+                        text = if (isPaired) UiText.get(currentLanguage, "sensors_armed") else UiText.get(currentLanguage, "sensors_locked"),
                         color = TextSecondary,
                         fontSize = 11.sp
                     )
@@ -139,13 +140,14 @@ fun DetectionsScreen(
                     description = AppStrings.get(currentLanguage, "drop_desc"),
                     icon = Icons.Default.Vibration,
                     isPaired = isPaired,
-                    telemetryText = "Accelerometer: ${String.format("%.1f", currentAcc)} m/s² (Earth G: ~9.8)",
+                    telemetryText = "${UiText.get(currentLanguage, "tele_acc")}: ${String.format("%.1f", currentAcc)} m/s²",
                     progressValue = (currentAcc / 30f).coerceIn(0f, 1f),
                     testButtonLabel = AppStrings.get(currentLanguage, "test_drop"),
                     testTag = "trigger_drop_test_btn",
                     onTestTrigger = { p2pEngine.sensorsManager.simulateMobileDrop() },
                     isOn = dropOn,
-                    onToggle = { p2pEngine.sensorsManager.setDropEnabled(it) }
+                    onToggle = { p2pEngine.sensorsManager.setDropEnabled(it) },
+                    currentLanguage = currentLanguage
                 )
             }
 
@@ -156,13 +158,14 @@ fun DetectionsScreen(
                     description = AppStrings.get(currentLanguage, "angry_desc"),
                     icon = Icons.Default.Hearing,
                     isPaired = isPaired,
-                    telemetryText = "Acoustic Level: ${currentDb.toInt()} dB (Angry threshold: >82 dB)",
+                    telemetryText = "${UiText.get(currentLanguage, "tele_sound")}: ${currentDb.toInt()} dB (>82 dB)",
                     progressValue = ((currentDb - 20f) / 80f).coerceIn(0f, 1f),
                     testButtonLabel = AppStrings.get(currentLanguage, "test_angry"),
                     testTag = "trigger_angry_tone_btn",
                     onTestTrigger = { p2pEngine.sensorsManager.simulateAngryTone() },
                     isOn = angryOn,
-                    onToggle = { p2pEngine.sensorsManager.setAngryEnabled(it) }
+                    onToggle = { p2pEngine.sensorsManager.setAngryEnabled(it) },
+                    currentLanguage = currentLanguage
                 )
             }
 
@@ -173,13 +176,14 @@ fun DetectionsScreen(
                     description = AppStrings.get(currentLanguage, "power_desc"),
                     icon = Icons.Default.PowerSettingsNew,
                     isPaired = isPaired,
-                    telemetryText = "Hardware Power Listener: ARMED (Intent.ACTION_SCREEN_OFF)",
+                    telemetryText = UiText.get(currentLanguage, "tele_power"),
                     progressValue = 1.0f,
                     testButtonLabel = AppStrings.get(currentLanguage, "test_power"),
                     testTag = "trigger_power_press_btn",
                     onTestTrigger = { p2pEngine.sensorsManager.simulatePowerPress() },
                     isOn = powerOn,
-                    onToggle = { p2pEngine.sensorsManager.setPowerEnabled(it) }
+                    onToggle = { p2pEngine.sensorsManager.setPowerEnabled(it) },
+                    currentLanguage = currentLanguage
                 )
             }
 
@@ -188,7 +192,7 @@ fun DetectionsScreen(
                 item {
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = "Trigger Event Audit Log",
+                        text = UiText.get(currentLanguage, "audit_log"),
                         color = Color.White,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold
@@ -218,7 +222,11 @@ fun DetectionsScreen(
                             Spacer(modifier = Modifier.width(10.dp))
                             Column {
                                 Text(
-                                    text = "${log.type.name} • $timeStr",
+                                    text = "${when (log.type) {
+                                        com.example.model.DetectionTriggerType.MOBILE_DROP -> UiText.get(currentLanguage, "t_drop")
+                                        com.example.model.DetectionTriggerType.ANGRY_TONE -> UiText.get(currentLanguage, "t_angry")
+                                        com.example.model.DetectionTriggerType.POWER_BUTTON_PRESS -> UiText.get(currentLanguage, "t_power")
+                                    }} • $timeStr",
                                     color = NeonRedBright,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold
@@ -249,7 +257,8 @@ private fun DetectionCard(
     testTag: String,
     onTestTrigger: () -> Unit,
     isOn: Boolean,
-    onToggle: (Boolean) -> Unit
+    onToggle: (Boolean) -> Unit,
+    currentLanguage: IndianLanguage
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -308,7 +317,7 @@ private fun DetectionCard(
                         )
                     )
                     Text(
-                        text = if (isOn) "ON" else "OFF",
+                        text = if (isOn) UiText.get(currentLanguage, "on") else UiText.get(currentLanguage, "off"),
                         color = if (isOn) EmeraldGreen else TextMuted,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold
@@ -328,7 +337,7 @@ private fun DetectionCard(
 
             // Real-time telemetry gauge
             Text(
-                text = if (isOn) telemetryText else "Detection OFF (switched off by you)",
+                text = if (isOn) telemetryText else UiText.get(currentLanguage, "detection_off"),
                 color = if (isPaired) EmeraldGreen else TextMuted,
                 fontSize = 11.sp,
                 fontFamily = FontFamily.Monospace,
