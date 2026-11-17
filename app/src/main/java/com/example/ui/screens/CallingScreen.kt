@@ -237,17 +237,13 @@ private fun CallingDashboardView(
                 Spacer(modifier = Modifier.width(10.dp))
                 Column {
                     Text(
-                        text = if (isPaired) {
-                            AppStrings.get(currentLanguage, "status_paired")
-                        } else {
-                            AppStrings.get(currentLanguage, "status_unpaired")
-                        },
+                        text = if (isPaired) "Pairing Successful" else "Pairing Not Successful",
                         color = if (isPaired) EmeraldGreen else NeonRedBright,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = if (isPaired) "পেয়ারিং সফল: ${android.os.Build.MODEL} ↔ $peerName" else "Core Rule: Locked until internet P2P pairing is established.",
+                        text = if (isPaired) "Paired devices: ${android.os.Build.MODEL} ↔ $peerName" else "Core Rule: Locked until internet P2P pairing is established.",
                         color = TextSecondary,
                         fontSize = 11.sp
                     )
