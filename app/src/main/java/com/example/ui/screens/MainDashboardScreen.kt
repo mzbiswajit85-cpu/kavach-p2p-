@@ -145,7 +145,7 @@ fun MainDashboardScreen(
                                 fontFamily = FontFamily.Monospace
                             )
                             Text(
-                                text = if (isPaired) "পেয়ারিং সফল: ${android.os.Build.MODEL} ↔ $peerName" else "পেয়ারিং হয়নি (Locked)",
+                                text = if (isPaired) "Pairing Successful" else "Pairing Not Successful",
                                 color = if (isPaired) EmeraldGreen else TextMuted,
                                 fontSize = 11.sp
                             )
