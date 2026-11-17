@@ -73,6 +73,9 @@ import javax.crypto.spec.PBEKeySpec
  *    (DTLS-SRTP encrypted). Nothing is stored anywhere.
  *  - Call control (ring / accept / reject / hang up) travels over the same DataChannel, so the
  *    other phone's button turns into Accept / Reject instantly.
+ *  - Video quality: the camera's best supported 16:9 mode (up to 4K) is chosen automatically
+ *    for the front and the back camera. WebRTC then lowers / raises quality by itself
+ *    depending on the internet speed.
  */
 class P2pEngine(private val context: Context) {
     private val appCtx = context.applicationContext
@@ -194,6 +197,7 @@ class P2pEngine(private val context: Context) {
     private var surfaceHelper: SurfaceTextureHelper? = null
     private var capturer: CameraVideoCapturer? = null
     private val senders = ArrayList<RtpSender>()
+    private var videoSender: RtpSender? = null
     private var remoteAudioTrack: AudioTrack? = null
 
     init {
@@ -811,6 +815,63 @@ class P2pEngine(private val context: Context) {
         }
     }
 
+    // ---------------------------------------------------------------- automatic best camera quality
+    private class VideoMode(val width: Int, val height: Int, val fps: Int)
+
+    /**
+     * Looks at what THIS camera really supports and picks the best 16:9 mode
+     * (up to MAX_VIDEO_PIXELS = 4K). Front and back camera are checked separately.
+     */
+    private fun pickBestVideoMode(enumerator: Camera2Enumerator, camName: String): VideoMode {
+        val fallback = VideoMode(1280, 720, 30)
+        val all = try {
+            enumerator.getSupportedFormats(camName)
+        } catch (_: Exception) {
+            null
+        }
+        if (all.isNullOrEmpty()) return fallback
+
+        val usable = all.filter {
+            it.width.toLong() * it.height <= MAX_VIDEO_PIXELS && it.framerate.max >= 15_000
+        }
+        if (usable.isEmpty()) return fallback
+
+        // prefer true 16:9 shapes (no stretched / cropped picture); otherwise take anything
+        val wide = usable.filter { Math.abs(it.width * 9 - it.height * 16) <= it.width / 20 }
+        val pool = if (wide.isNotEmpty()) wide else usable
+
+        val best = pool.maxWithOrNull(
+            compareBy({ it.width.toLong() * it.height }, { it.framerate.max })
+        ) ?: return fallback
+
+        val fps = minOf(30, best.framerate.max / 1000).coerceAtLeast(15)
+        return VideoMode(best.width, best.height, fps)
+    }
+
+    /** Upper bitrate limit for the picked resolution. WebRTC still goes lower when the net is slow. */
+    private fun maxBitrateFor(width: Int, height: Int): Int {
+        val pixels = width.toLong() * height
+        return when {
+            pixels >= 3_000_000L * 2 -> 16_000_000   // ~4K
+            pixels >= 3_500_000L -> 10_000_000        // ~1440p
+            pixels >= 1_800_000L -> 6_000_000         // ~1080p
+            pixels >= 900_000L -> 3_000_000           // ~720p
+            else -> 1_500_000
+        }
+    }
+
+    private fun applyVideoBitrate(width: Int, height: Int) {
+        try {
+            val sender = videoSender ?: return
+            val params = sender.parameters
+            if (params.encodings.isNotEmpty()) {
+                params.encodings[0].maxBitrateBps = maxBitrateFor(width, height)
+                sender.setParameters(params)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
     private fun startCamera(conn: PeerConnection) {
         val enumerator = Camera2Enumerator(appCtx)
         val names = enumerator.deviceNames
@@ -821,14 +882,21 @@ class P2pEngine(private val context: Context) {
         val helper = SurfaceTextureHelper.create("KavachCapture", eglBase.eglBaseContext)
         val vSource = factory.createVideoSource(cap.isScreencast)
         cap.initialize(helper, appCtx, vSource.capturerObserver)
-        cap.startCapture(960, 540, 24)
+
+        val mode = pickBestVideoMode(enumerator, camName)
+        cap.startCapture(mode.width, mode.height, mode.fps)
 
         val vTrack = factory.createVideoTrack("kavach_video", vSource)
         vTrack.setEnabled(true)
         capturer = cap
         surfaceHelper = helper
         videoSource = vSource
-        conn.addTrack(vTrack, listOf("kavach"))?.let { senders += it }
+        val sender = conn.addTrack(vTrack, listOf("kavach"))
+        if (sender != null) {
+            senders += sender
+            videoSender = sender
+        }
+        applyVideoBitrate(mode.width, mode.height)
         _localVideoTrack.value = vTrack
     }
 
@@ -842,6 +910,7 @@ class P2pEngine(private val context: Context) {
         val oldCapturer = capturer
         localAudioTrack = null; audioSource = null
         videoSource = null; surfaceHelper = null; capturer = null
+        videoSender = null
 
         val conn = pc
         senders.forEach { s -> try { conn?.removeTrack(s) } catch (_: Exception) {} }
@@ -894,9 +963,29 @@ class P2pEngine(private val context: Context) {
         localAudioTrack?.setEnabled(!mute)
     }
 
+    /** Switches front <-> back camera and re-picks the best quality for the NEW camera. */
     fun toggleCameraDirection() {
-        capturer?.switchCamera(null)
-        _isCameraFront.value = !_isCameraFront.value
+        val cap = capturer ?: return
+        cap.switchCamera(object : CameraVideoCapturer.CameraSwitchHandler {
+            override fun onCameraSwitchDone(isFrontCamera: Boolean) {
+                onMain {
+                    _isCameraFront.value = isFrontCamera
+                    try {
+                        val enumerator = Camera2Enumerator(appCtx)
+                        val camName = enumerator.deviceNames
+                            .firstOrNull { enumerator.isFrontFacing(it) == isFrontCamera }
+                        if (camName != null && capturer === cap) {
+                            val mode = pickBestVideoMode(enumerator, camName)
+                            cap.changeCaptureFormat(mode.width, mode.height, mode.fps)
+                            applyVideoBitrate(mode.width, mode.height)
+                        }
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+
+            override fun onCameraSwitchError(errorDescription: String?) {}
+        })
     }
 
     fun toggleVideoEnabled() {
@@ -1147,6 +1236,10 @@ class P2pEngine(private val context: Context) {
         private const val MAX_FILE_BYTES = 100L * 1024 * 1024
         private const val CHUNK_BYTES = 16 * 1024
         private const val MAX_BUFFERED_BYTES = 1L * 1024 * 1024
+
+        // Highest camera mode the app will ever pick: 4K (3840 x 2160).
+        // If a phone gets too hot / laggy at 4K, lower this to 1920L * 1080 (Full HD).
+        private const val MAX_VIDEO_PIXELS = 3840L * 2160
 
         // Optional TURN relay. Leave blank to use direct (STUN) connections only.
         private const val TURN_URL = ""        // e.g. "turn:your-turn-host:3478"
