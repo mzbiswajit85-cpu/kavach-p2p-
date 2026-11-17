@@ -60,6 +60,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.AppStrings
+import com.example.model.UiText
 import com.example.model.DeviceManager
 import com.example.model.IndianLanguage
 import com.example.model.P2pConnectionStatus
@@ -145,7 +146,7 @@ fun MainDashboardScreen(
                                 fontFamily = FontFamily.Monospace
                             )
                             Text(
-                                text = if (isPaired) "Pairing Successful" else "Pairing Not Successful",
+                                text = if (isPaired) UiText.get(currentLanguage, "pairing_ok") else UiText.get(currentLanguage, "pairing_fail"),
                                 color = if (isPaired) EmeraldGreen else TextMuted,
                                 fontSize = 11.sp
                             )
