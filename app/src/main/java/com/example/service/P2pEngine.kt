@@ -2,8 +2,10 @@ package com.example.service
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioManager
+import android.media.projection.MediaProjection
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
@@ -49,6 +51,7 @@ import org.webrtc.PeerConnection
 import org.webrtc.PeerConnectionFactory
 import org.webrtc.RtpSender
 import org.webrtc.RtpTransceiver
+import org.webrtc.ScreenCapturerAndroid
 import org.webrtc.SdpObserver
 import org.webrtc.SessionDescription
 import org.webrtc.SurfaceTextureHelper
@@ -145,6 +148,28 @@ class P2pEngine(private val context: Context) {
 
     private val _latestAlert = MutableSharedFlow<String>(extraBufferCapacity = 5)
     val latestAlert: SharedFlow<String> = _latestAlert.asSharedFlow()
+
+    // ---- screen sharing + touch dots
+    private val _isScreenSharing = MutableStateFlow(false)
+    val isScreenSharing: StateFlow<Boolean> = _isScreenSharing.asStateFlow()
+
+    private val _remoteScreenSharing = MutableStateFlow(false)
+    val remoteScreenSharing: StateFlow<Boolean> = _remoteScreenSharing.asStateFlow()
+
+    /** width / height of the screen the OTHER phone is sharing */
+    private val _remoteScreenAspect = MutableStateFlow(0.5f)
+    val remoteScreenAspect: StateFlow<Float> = _remoteScreenAspect.asStateFlow()
+
+    /** yellow dots (0..1 positions) where the other person touched OUR shared screen */
+    private val _touchDots = MutableStateFlow<List<TouchDot>>(emptyList())
+    val touchDots: StateFlow<List<TouchDot>> = _touchDots.asStateFlow()
+
+    /** the UI (MainActivity) listens to this and shows Android's "start screen capture" question */
+    val screenShareRequest = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
+    private var projectionData: Intent? = null
+    private var screenCapturer: ScreenCapturerAndroid? = null
+    private var lastCameraMode: VideoMode? = null
 
     private val _detectionLogs = MutableStateFlow<List<DetectionLog>>(emptyList())
     val detectionLogs: StateFlow<List<DetectionLog>> = _detectionLogs.asStateFlow()
@@ -658,6 +683,19 @@ class P2pEngine(private val context: Context) {
                     _latestAlert.tryEmit("Peer Alert: $reason")
                     endCall(reason = reason, isRemote = true)
                 }
+                "SCREEN_SHARE" -> {
+                    val on = json.optBoolean("on", false)
+                    _remoteScreenSharing.value = on
+                    if (on) {
+                        val w = json.optInt("w", 0)
+                        val h = json.optInt("h", 0)
+                        if (w > 0 && h > 0) _remoteScreenAspect.value = w.toFloat() / h.toFloat()
+                    }
+                }
+                "TOUCH" -> onRemoteTouch(
+                    json.optDouble("x", 0.0).toFloat(),
+                    json.optDouble("y", 0.0).toFloat()
+                )
                 "DISCONNECT" -> connectionLost()
             }
         } catch (_: Exception) {
@@ -756,6 +794,7 @@ class P2pEngine(private val context: Context) {
 
         stopLocalMedia()
         _remoteVideoTrack.value = null
+        _remoteScreenSharing.value = false
         remoteAudioTrack = null
         exitCallAudio()
 
@@ -884,6 +923,7 @@ class P2pEngine(private val context: Context) {
         cap.initialize(helper, appCtx, vSource.capturerObserver)
 
         val mode = pickBestVideoMode(enumerator, camName)
+        lastCameraMode = mode
         cap.startCapture(mode.width, mode.height, mode.fps)
 
         val vTrack = factory.createVideoTrack("kavach_video", vSource)
@@ -901,6 +941,7 @@ class P2pEngine(private val context: Context) {
     }
 
     private fun stopLocalMedia() {
+        if (screenCapturer != null || _isScreenSharing.value) stopScreenShare(false, false)
         val oldVideoTrack = _localVideoTrack.value
         _localVideoTrack.value = null          // UI detaches its renderer first
         val oldAudioTrack = localAudioTrack
@@ -965,6 +1006,7 @@ class P2pEngine(private val context: Context) {
 
     /** Switches front <-> back camera and re-picks the best quality for the NEW camera. */
     fun toggleCameraDirection() {
+        if (_isScreenSharing.value) return
         val cap = capturer ?: return
         cap.switchCamera(object : CameraVideoCapturer.CameraSwitchHandler {
             override fun onCameraSwitchDone(isFrontCamera: Boolean) {
@@ -976,6 +1018,7 @@ class P2pEngine(private val context: Context) {
                             .firstOrNull { enumerator.isFrontFacing(it) == isFrontCamera }
                         if (camName != null && capturer === cap) {
                             val mode = pickBestVideoMode(enumerator, camName)
+                            lastCameraMode = mode
                             cap.changeCaptureFormat(mode.width, mode.height, mode.fps)
                             applyVideoBitrate(mode.width, mode.height)
                         }
@@ -1013,6 +1056,121 @@ class P2pEngine(private val context: Context) {
         } else {
             callRecorder.startRecording(_peerUsername.value)
             true
+        }
+    }
+
+    // ================================================================ SCREEN SHARING
+    private fun applyRawBitrate(bps: Int) {
+        try {
+            val sender = videoSender ?: return
+            val params = sender.parameters
+            if (params.encodings.isNotEmpty()) {
+                params.encodings[0].maxBitrateBps = bps
+                sender.setParameters(params)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    /** Button "share screen": start (asks Android for permission) or stop. */
+    fun requestScreenShare() {
+        if (_callStatus.value != CallStatus.CONNECTED || _callType.value != CallType.VIDEO) return
+        if (_isScreenSharing.value) {
+            stopScreenShare(true, true)
+            return
+        }
+        screenShareRequest.tryEmit(Unit)
+    }
+
+    /** Called by MainActivity after the person agreed in Android's own dialog. */
+    fun onScreenCapturePermission(data: Intent) {
+        projectionData = data
+        ScreenShareService.onReady = { onMain { beginScreenCapture() } }
+        ScreenShareService.start(appCtx)
+    }
+
+    private fun beginScreenCapture() {
+        val data = projectionData
+        val src = videoSource
+        val helper = surfaceHelper
+        if (data == null || src == null || helper == null || _callStatus.value != CallStatus.CONNECTED) {
+            ScreenShareService.stop(appCtx)
+            return
+        }
+        try {
+            try { capturer?.stopCapture() } catch (_: Exception) {}
+            val dm = appCtx.resources.displayMetrics
+            var w = dm.widthPixels
+            var h = dm.heightPixels
+            val scale = minOf(1f, SCREEN_SHARE_MAX_SIDE.toFloat() / maxOf(w, h))
+            w = (w * scale).toInt() / 2 * 2
+            h = (h * scale).toInt() / 2 * 2
+            val sc = ScreenCapturerAndroid(data, object : MediaProjection.Callback() {
+                override fun onStop() {
+                    onMain { if (_isScreenSharing.value) stopScreenShare(true, true) }
+                }
+            })
+            sc.initialize(helper, appCtx, src.capturerObserver)
+            sc.startCapture(w, h, 24)
+            screenCapturer = sc
+            _isScreenSharing.value = true
+            applyRawBitrate(4_000_000)
+            sendControl("SCREEN_SHARE") {
+                put("on", true)
+                put("w", w)
+                put("h", h)
+            }
+        } catch (e: Exception) {
+            _latestAlert.tryEmit("Screen sharing failed: ${e.message}")
+            stopScreenShare(false, true)
+        }
+    }
+
+    private fun stopScreenShare(notifyPeer: Boolean, restoreCamera: Boolean) {
+        val sc = screenCapturer
+        screenCapturer = null
+        if (sc != null) {
+            try { sc.stopCapture() } catch (_: Exception) {}
+            try { sc.dispose() } catch (_: Exception) {}
+            if (restoreCamera && _callStatus.value == CallStatus.CONNECTED) {
+                try {
+                    val cap = capturer
+                    val mode = lastCameraMode
+                    if (cap != null && mode != null) {
+                        cap.startCapture(mode.width, mode.height, mode.fps)
+                        applyVideoBitrate(mode.width, mode.height)
+                    }
+                } catch (_: Exception) {
+                }
+            }
+        }
+        projectionData = null
+        ScreenShareService.onReady = null
+        ScreenShareService.stop(appCtx)
+        if (_isScreenSharing.value) {
+            _isScreenSharing.value = false
+            if (notifyPeer) sendControl("SCREEN_SHARE") { put("on", false) }
+        }
+    }
+
+    /** The other person touched our shared screen: show a yellow dot. */
+    private fun onRemoteTouch(x: Float, y: Float) {
+        if (!_isScreenSharing.value) return
+        val dot = TouchDot(x.coerceIn(0f, 1f), y.coerceIn(0f, 1f), System.nanoTime())
+        _touchDots.update { (it + dot).takeLast(12) }
+        ScreenShareService.addDot(dot.x, dot.y)
+        scope.launch {
+            delay(800)
+            _touchDots.update { list -> list.filter { d -> d.id != dot.id } }
+        }
+    }
+
+    /** We (the viewer) touched the other person's shared screen at (x, y) = 0..1. */
+    fun sendTouch(x: Float, y: Float) {
+        if (!_remoteScreenSharing.value) return
+        sendControl("TOUCH") {
+            put("x", x.toDouble())
+            put("y", y.toDouble())
         }
     }
 
@@ -1237,6 +1395,9 @@ class P2pEngine(private val context: Context) {
         private const val CHUNK_BYTES = 16 * 1024
         private const val MAX_BUFFERED_BYTES = 1L * 1024 * 1024
 
+        // Screen sharing: longest side of the shared picture (pixels)
+        private const val SCREEN_SHARE_MAX_SIDE = 1920
+
         // Highest camera mode the app will ever pick: 4K (3840 x 2160).
         // If a phone gets too hot / laggy at 4K, lower this to 1920L * 1080 (Full HD).
         private const val MAX_VIDEO_PIXELS = 3840L * 2160
@@ -1247,3 +1408,6 @@ class P2pEngine(private val context: Context) {
         private const val TURN_PASS = ""
     }
 }
+
+/** A yellow touch dot: x / y are 0..1 positions on the shared screen. */
+data class TouchDot(val x: Float, val y: Float, val id: Long)
