@@ -63,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.model.AppStrings
+import com.example.model.UiText
 import com.example.model.ChatMessage
 import com.example.model.IndianLanguage
 import com.example.model.P2pConnectionStatus
@@ -159,13 +160,13 @@ fun ChatAndMediaScreen(
                     Spacer(modifier = Modifier.width(10.dp))
                     Column {
                         Text(
-                            text = if (isPaired) "Direct P2P Link: $peerName" else AppStrings.get(currentLanguage, "status_unpaired"),
+                            text = if (isPaired) "${UiText.get(currentLanguage, "chat_link")}: $peerName" else AppStrings.get(currentLanguage, "status_unpaired"),
                             color = if (isPaired) EmeraldGreen else NeonRedBright,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = if (isPaired) "Serverless DataChannel • Direct file transfer up to 100 MB" else "Features locked until P2P handshake succeeds.",
+                            text = if (isPaired) UiText.get(currentLanguage, "chat_sub") else UiText.get(currentLanguage, "chat_locked"),
                             color = TextSecondary,
                             fontSize = 11.sp
                         )
@@ -241,7 +242,7 @@ fun ChatAndMediaScreen(
                             )
                             Spacer(modifier = Modifier.height(10.dp))
                             Text(
-                                text = if (isPaired) "Encrypted P2P DataChannel Ready.\nSend messages or photos/videos up to 100 MB directly."
+                                text = if (isPaired) UiText.get(currentLanguage, "chat_ready")
                                 else AppStrings.get(currentLanguage, "locked_banner"),
                                 color = TextMuted,
                                 fontSize = 13.sp,
@@ -254,7 +255,7 @@ fun ChatAndMediaScreen(
             }
 
             items(messages) { msg ->
-                ChatMessageItem(msg = msg)
+                ChatMessageItem(msg = msg, currentLanguage = currentLanguage)
             }
         }
 
@@ -293,7 +294,7 @@ fun ChatAndMediaScreen(
                 onValueChange = { messageText = it },
                 placeholder = {
                     Text(
-                        text = if (isPaired) AppStrings.get(currentLanguage, "send_message") else "Locked (Unpaired)",
+                        text = if (isPaired) AppStrings.get(currentLanguage, "send_message") else UiText.get(currentLanguage, "input_locked"),
                         color = TextMuted,
                         fontSize = 13.sp
                     )
@@ -355,7 +356,7 @@ fun ChatAndMediaScreen(
 }
 
 @Composable
-fun ChatMessageItem(msg: ChatMessage) {
+fun ChatMessageItem(msg: ChatMessage, currentLanguage: IndianLanguage) {
     val isMe = msg.sender == "me"
     val isSystem = msg.sender == "SYSTEM"
 
@@ -371,7 +372,7 @@ fun ChatMessageItem(msg: ChatMessage) {
             contentAlignment = Alignment.Center
         ) {
             Text(
-                text = msg.text,
+                text = UiText.systemMessage(currentLanguage, msg.text),
                 color = EmeraldGreen,
                 fontSize = 11.sp,
                 fontFamily = FontFamily.Monospace,
@@ -404,7 +405,7 @@ fun ChatMessageItem(msg: ChatMessage) {
             Column(modifier = Modifier.padding(12.dp)) {
                 // Sender label
                 Text(
-                    text = if (isMe) "You" else msg.sender,
+                    text = if (isMe) UiText.get(currentLanguage, "you") else msg.sender,
                     color = if (isMe) EmeraldGreen else NeonRedBright,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold
@@ -447,7 +448,7 @@ fun ChatMessageItem(msg: ChatMessage) {
                     }
 
                     Text(
-                        text = "${msg.mediaName ?: "Media File"} (${formatBytes(msg.mediaSize)})",
+                        text = "${msg.mediaName ?: UiText.get(currentLanguage, "media_file")} (${formatBytes(msg.mediaSize)})",
                         color = Color.White,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold
