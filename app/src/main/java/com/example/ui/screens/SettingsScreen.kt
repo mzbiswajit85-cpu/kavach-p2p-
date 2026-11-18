@@ -49,6 +49,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.AppStrings
+import com.example.model.UiText
 import com.example.model.DeviceManager
 import com.example.model.IndianLanguage
 import com.example.service.P2pEngine
@@ -99,7 +100,7 @@ fun SettingsScreen(
                 )
             }
             Text(
-                text = "Select any of the 11 official regional languages to instantly localize the interface.",
+                text = UiText.get(currentLanguage, "lang_desc"),
                 color = TextSecondary,
                 fontSize = 12.sp,
                 modifier = Modifier.padding(top = 2.dp)
@@ -133,20 +134,12 @@ fun SettingsScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        text = lang.nativeName,
-                                        color = if (isSelected) EmeraldGreen else Color.White,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                        fontSize = 15.sp
-                                    )
-                                    Spacer(modifier = Modifier.width(10.dp))
-                                    Text(
-                                        text = lang.displayName,
-                                        color = TextMuted,
-                                        fontSize = 12.sp
-                                    )
-                                }
+                                Text(
+                                    text = "${lang.nativeName} (${lang.displayName})",
+                                    color = if (isSelected) EmeraldGreen else Color.White,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    fontSize = 15.sp
+                                )
 
                                 if (isSelected) {
                                     Icon(
@@ -180,7 +173,7 @@ fun SettingsScreen(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Hardware Security & IMEI Lock",
+                            text = UiText.get(currentLanguage, "sec_title"),
                             color = Color.White,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold
@@ -189,7 +182,7 @@ fun SettingsScreen(
 
                     Spacer(modifier = Modifier.height(10.dp))
                     Text(
-                        text = "Hardware IMEI / Device ID: $detectedImei",
+                        text = "${UiText.get(currentLanguage, "dev_id")}: ••••${detectedImei.takeLast(4)}",
                         color = TextSecondary,
                         fontSize = 12.sp,
                         fontFamily = FontFamily.Monospace
@@ -197,7 +190,7 @@ fun SettingsScreen(
 
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "15-Day Lock Bound Account: ${boundUser ?: "None (Unassigned)"}",
+                        text = "${UiText.get(currentLanguage, "bound_acc")}: ${boundUser ?: UiText.get(currentLanguage, "none_unassigned")}",
                         color = Color.White,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold
@@ -205,7 +198,7 @@ fun SettingsScreen(
 
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Policy: Multiple account logins on this device are strictly restricted for 15 days.",
+                        text = UiText.get(currentLanguage, "policy"),
                         color = TextMuted,
                         fontSize = 11.sp
                     )
@@ -214,7 +207,7 @@ fun SettingsScreen(
                     OutlinedButton(
                         onClick = {
                             deviceManager.resetLockForTesting()
-                            resetMessage = "15-day hardware lock reset for testing."
+                            resetMessage = UiText.get(currentLanguage, "lock_reset_done")
                         },
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = NeonRedBright),
                         border = androidx.compose.foundation.BorderStroke(1.dp, NeonRed.copy(alpha = 0.5f)),
@@ -256,24 +249,24 @@ fun SettingsScreen(
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text(
-                        text = "Cellular Mesh Diagnostics",
+                        text = UiText.get(currentLanguage, "diag_title"),
                         color = Color.White,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = "Active Carrier: $carrierName",
+                        text = "${UiText.get(currentLanguage, "active_net")}: $carrierName",
                         color = EmeraldGreen,
                         fontSize = 12.sp
                     )
                     Text(
-                        text = "Routing: Symmetric NAT Cross-Network (Jio / Vi / Airtel)",
+                        text = UiText.get(currentLanguage, "routing"),
                         color = TextSecondary,
                         fontSize = 12.sp
                     )
                     Text(
-                        text = "Signaling: Serverless Public Rendezvous Protocol",
+                        text = UiText.get(currentLanguage, "signal"),
                         color = TextMuted,
                         fontSize = 11.sp
                     )
