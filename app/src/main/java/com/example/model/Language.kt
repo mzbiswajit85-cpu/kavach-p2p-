@@ -1,4 +1,4 @@
-odel
+package com.example.model
 
 enum class IndianLanguage(val code: String, val displayName: String, val nativeName: String) {
     ENGLISH("en", "English", "English"),
