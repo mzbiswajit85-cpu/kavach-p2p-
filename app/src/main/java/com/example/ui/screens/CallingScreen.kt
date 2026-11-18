@@ -102,7 +102,6 @@ import androidx.compose.ui.unit.IntSize
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import com.example.service.TouchDot
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import com.example.model.AppStrings
@@ -145,8 +144,6 @@ fun CallingScreen(
     val playingId by p2pEngine.callRecorder.playingId.collectAsState()
     val isScreenSharing by p2pEngine.isScreenSharing.collectAsState()
     val remoteSharing by p2pEngine.remoteScreenSharing.collectAsState()
-    val remoteAspect by p2pEngine.remoteScreenAspect.collectAsState()
-    val touchDots by p2pEngine.touchDots.collectAsState()
 
     val isPaired = connectionStatus == P2pConnectionStatus.PAIRED_UNLOCKED
     val fullScreenVideo = callStatus == CallStatus.CONNECTED && callType == CallType.VIDEO
@@ -171,8 +168,6 @@ fun CallingScreen(
                         isSpeakerMuted = isSpeakerMuted,
                         isScreenSharing = isScreenSharing,
                         remoteSharing = remoteSharing,
-                        remoteAspect = remoteAspect,
-                        touchDots = touchDots,
                         localVideo = localVideo,
                         remoteVideo = remoteVideo,
                         eglContext = p2pEngine.eglBaseContext,
@@ -181,7 +176,6 @@ fun CallingScreen(
                         onSwitchCamera = { p2pEngine.toggleCameraDirection() },
                         onToggleVideo = { p2pEngine.toggleVideoEnabled() },
                         onToggleScreenShare = { p2pEngine.requestScreenShare() },
-                        onSendTouch = { x, y -> p2pEngine.sendTouch(x, y) },
                         onEndCall = { p2pEngine.endCall() },
                         currentLanguage = currentLanguage
                     )
@@ -910,7 +904,9 @@ private fun ActiveAudioCallView(
  * Full-screen video call.
  *  - buttons appear on touch and hide again after a few seconds
  *  - small picture-in-picture view: drag it anywhere, tap it to swap with the big picture
- *  - screen sharing (video call keeps running) with yellow touch dots
+ *  - screen sharing like WhatsApp: the sharer's camera is replaced by the screen, the viewer sees
+ *    the shared screen big and his own camera small, the sharer sees "You are sharing your screen"
+ *    and the viewer's camera small. Microphone keeps working, so they guide each other by voice.
  */
 @Composable
 private fun ActiveVideoCallView(
@@ -922,8 +918,6 @@ private fun ActiveVideoCallView(
     isSpeakerMuted: Boolean,
     isScreenSharing: Boolean,
     remoteSharing: Boolean,
-    remoteAspect: Float,
-    touchDots: List<TouchDot>,
     localVideo: VideoTrack?,
     remoteVideo: VideoTrack?,
     eglContext: EglBase.Context,
@@ -932,7 +926,6 @@ private fun ActiveVideoCallView(
     onSwitchCamera: () -> Unit,
     onToggleVideo: () -> Unit,
     onToggleScreenShare: () -> Unit,
-    onSendTouch: (Float, Float) -> Unit,
     onEndCall: () -> Unit,
     currentLanguage: IndianLanguage
 ) {
@@ -961,8 +954,6 @@ private fun ActiveVideoCallView(
     var controlsVisible by remember { mutableStateOf(true) }
     var interactionTick by remember { mutableIntStateOf(0) }
     var pipPos by remember { mutableStateOf<Offset?>(null) }
-    var localTouch by remember { mutableStateOf<Offset?>(null) }
-    var localTouchTick by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(controlsVisible, interactionTick) {
         if (controlsVisible) {
@@ -970,20 +961,23 @@ private fun ActiveVideoCallView(
             controlsVisible = false
         }
     }
-    LaunchedEffect(localTouchTick) {
-        if (localTouch != null) {
-            delay(600)
-            localTouch = null
-        }
-    }
 
-    val canOverlay = remember(isScreenSharing) { Settings.canDrawOverlays(context) }
-    val canPoint = remoteSharing && !swapped
-    val mainTrack = if (swapped) localVideo else remoteVideo
-    val pipTrack = if (swapped) remoteVideo else localVideo
-    val mainFit = if (swapped) isScreenSharing else remoteSharing
-    val pipFit = if (swapped) remoteSharing else isScreenSharing
-    val localMirror = isCameraFront && !isScreenSharing
+    // While WE share our screen, our own screen is NOT shown back to us (that would be a mirror
+    // inside a mirror). Big area = "You are sharing your screen" only (no camera tile, lighter).
+    // While the OTHER person shares: big = his screen (fitted, nothing cut off), small = our own camera.
+    val mainTrack = when {
+        isScreenSharing -> null
+        swapped -> localVideo
+        else -> remoteVideo
+    }
+    val pipTrack = when {
+        isScreenSharing -> null   // the other person's camera is not sent while we share
+        swapped -> remoteVideo
+        else -> localVideo
+    }
+    val mainFit = remoteSharing && !swapped && !isScreenSharing
+    val pipFit = remoteSharing && swapped && !isScreenSharing
+    val localMirror = isCameraFront
 
     BoxWithConstraints(
         modifier = Modifier
@@ -1010,7 +1004,32 @@ private fun ActiveVideoCallView(
             fit = mainFit,
             modifier = Modifier.fillMaxSize()
         )
-        if (mainTrack == null) {
+        if (isScreenSharing) {
+            // WhatsApp-like "You are sharing your screen" panel
+            Column(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = UiText.get(currentLanguage, "ss_sharing"),
+                    color = Color.White,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Button(
+                    onClick = onToggleScreenShare,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0x33FF5252),
+                        contentColor = Color(0xFFFF8A80)
+                    )
+                ) {
+                    Text(text = UiText.get(currentLanguage, "ss_stop"), fontWeight = FontWeight.Bold)
+                }
+            }
+        } else if (mainTrack == null) {
             Text(
                 text = AppStrings.get(currentLanguage, "waiting_video"),
                 color = TextMuted,
@@ -1019,74 +1038,17 @@ private fun ActiveVideoCallView(
             )
         }
 
-        // ---- touch layer: tap = show / hide buttons, touch on the other person's shared screen = yellow dot
+        // ---- tap anywhere = show / hide the buttons
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(canPoint, remoteAspect) {
-                    val sz = size
-                    var lastSent = 0L
-                    val send: (Offset) -> Unit = { pos ->
-                        val n = normalizeInContent(pos, sz, remoteAspect)
-                        if (n != null) {
-                            onSendTouch(n.first, n.second)
-                            localTouch = pos
-                            localTouchTick++
-                        }
-                    }
-                    awaitPointerEventScope {
-                        var downPos = Offset.Zero
-                        var moved = false
-                        while (true) {
-                            val ev = awaitPointerEvent()
-                            val ch = ev.changes.firstOrNull() ?: continue
-                            if (ch.pressed && !ch.previousPressed) {
-                                downPos = ch.position
-                                moved = false
-                                if (canPoint) {
-                                    lastSent = System.currentTimeMillis()
-                                    send(ch.position)
-                                }
-                            } else if (ch.pressed) {
-                                if ((ch.position - downPos).getDistance() > 24f) moved = true
-                                val now = System.currentTimeMillis()
-                                if (canPoint && now - lastSent > 60) {
-                                    lastSent = now
-                                    send(ch.position)
-                                }
-                            } else if (!ch.pressed && ch.previousPressed) {
-                                if (!moved) {
-                                    controlsVisible = !controlsVisible
-                                    interactionTick++
-                                }
-                            }
-                        }
-                    }
+                .pointerInput(Unit) {
+                    detectTapGestures(onTap = {
+                        controlsVisible = !controlsVisible
+                        interactionTick++
+                    })
                 }
         )
-
-        // yellow dots: where the other person touched OUR shared screen
-        if (isScreenSharing) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                touchDots.forEach { d ->
-                    drawCircle(
-                        color = Color(0xFFFFEB3B).copy(alpha = 0.9f),
-                        radius = 26.dp.toPx(),
-                        center = Offset(d.x * size.width, d.y * size.height)
-                    )
-                }
-            }
-        }
-        // our own touch feedback while we point at the other person's screen
-        localTouch?.let { p ->
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                drawCircle(
-                    color = Color(0xFFFFEB3B).copy(alpha = 0.8f),
-                    radius = 22.dp.toPx(),
-                    center = p
-                )
-            }
-        }
 
         // ---- small picture-in-picture: drag anywhere, tap = swap
         if (pipTrack != null) {
@@ -1128,65 +1090,22 @@ private fun ActiveVideoCallView(
             }
         }
 
-        // ---- screen sharing notices (always visible while sharing)
-        if (isScreenSharing || remoteSharing) {
-            Column(
+        // ---- notice while the OTHER person shares his screen
+        if (remoteSharing && !isScreenSharing) {
+            Surface(
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .statusBarsPadding()
-                    .padding(top = 52.dp, start = 12.dp, end = 124.dp)
+                    .padding(top = 52.dp, start = 12.dp, end = 124.dp),
+                shape = RoundedCornerShape(12.dp),
+                color = Color(0xCC1A1A22)
             ) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = Color(0xCC1A1A22),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFFFEB3B).copy(alpha = 0.7f))
-                ) {
-                    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
-                        if (isScreenSharing) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    text = UiText.get(currentLanguage, "ss_sharing"),
-                                    color = Color.White,
-                                    fontSize = 12.sp,
-                                    modifier = Modifier.weight(1f, fill = false)
-                                )
-                                TextButton(onClick = onToggleScreenShare) {
-                                    Text(
-                                        text = UiText.get(currentLanguage, "ss_stop"),
-                                        color = NeonRedBright,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                            }
-                            if (!canOverlay) {
-                                TextButton(onClick = {
-                                    try {
-                                        context.startActivity(
-                                            Intent(
-                                                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                                Uri.parse("package:${context.packageName}")
-                                            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                        )
-                                    } catch (_: Exception) {
-                                    }
-                                }) {
-                                    Text(
-                                        text = UiText.get(currentLanguage, "ss_overlay"),
-                                        color = Color(0xFFFFEB3B),
-                                        fontSize = 11.sp
-                                    )
-                                }
-                            }
-                        } else {
-                            Text(
-                                text = UiText.get(currentLanguage, "ss_remote"),
-                                color = Color.White,
-                                fontSize = 12.sp
-                            )
-                        }
-                    }
-                }
+                Text(
+                    text = UiText.get(currentLanguage, "ss_remote"),
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                )
             }
         }
 
@@ -1310,31 +1229,6 @@ private fun VideoCallButton(
             modifier = Modifier.size(24.dp)
         )
     }
-}
-
-/**
- * Turns a touch position inside the (letter-boxed) video into 0..1 numbers of the
- * other person's real screen. Returns null when the touch was on the black border.
- */
-private fun normalizeInContent(pos: Offset, size: IntSize, aspect: Float): Pair<Float, Float>? {
-    if (size.width <= 0 || size.height <= 0 || aspect <= 0f) return null
-    val w = size.width.toFloat()
-    val h = size.height.toFloat()
-    var cw = w
-    var ch = h
-    var ox = 0f
-    var oy = 0f
-    if (w / h > aspect) {
-        cw = h * aspect
-        ox = (w - cw) / 2f
-    } else {
-        ch = w / aspect
-        oy = (h - ch) / 2f
-    }
-    val nx = (pos.x - ox) / cw
-    val ny = (pos.y - oy) / ch
-    if (nx < 0f || nx > 1f || ny < 0f || ny > 1f) return null
-    return Pair(nx, ny)
 }
 
 /**
