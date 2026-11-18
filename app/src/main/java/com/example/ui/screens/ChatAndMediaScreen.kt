@@ -2,12 +2,13 @@ package com.example.ui.screens
 
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -104,9 +105,9 @@ fun ChatAndMediaScreen(
         }
     }
 
-    // Zero-permission Android Photo & Video Picker (up to 100 MB)
+    // Android system picker: any file type; P2P engine enforces the 1 GB limit.
     val mediaPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
+        contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
         if (uri != null) {
             var fileName = "p2p_media_${System.currentTimeMillis()}"
@@ -266,12 +267,10 @@ fun ChatAndMediaScreen(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Attach File / Photo Picker Button (up to 100 MB)
+            // Attach any file (maximum 1 GB)
             IconButton(
                 onClick = {
-                    mediaPickerLauncher.launch(
-                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
-                    )
+                    mediaPickerLauncher.launch("*/*")
                 },
                 enabled = isPaired,
                 modifier = Modifier
@@ -357,6 +356,21 @@ fun ChatAndMediaScreen(
 
 @Composable
 fun ChatMessageItem(msg: ChatMessage, currentLanguage: IndianLanguage) {
+    val context = LocalContext.current
+    var pendingSaveUri by remember(msg.id) { mutableStateOf<Uri?>(null) }
+    val saveLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { targetUri ->
+        val sourceUri = pendingSaveUri
+        if (targetUri != null && sourceUri != null) {
+            try {
+                context.contentResolver.openInputStream(sourceUri)?.use { input ->
+                    context.contentResolver.openOutputStream(targetUri)?.use { output -> input.copyTo(output) }
+                } ?: throw IllegalStateException("Source file unavailable")
+                Toast.makeText(context, UiText.get(currentLanguage, "saved_ok"), Toast.LENGTH_SHORT).show()
+            } catch (_: Exception) {
+                Toast.makeText(context, UiText.get(currentLanguage, "save_failed"), Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
     val isMe = msg.sender == "me"
     val isSystem = msg.sender == "SYSTEM"
 
@@ -419,7 +433,7 @@ fun ChatMessageItem(msg: ChatMessage, currentLanguage: IndianLanguage) {
                         AsyncImage(
                             model = msg.mediaUri,
                             contentDescription = "P2P Photo",
-                            contentScale = ContentScale.Crop,
+                            contentScale = ContentScale.Fit,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(160.dp)
@@ -453,6 +467,18 @@ fun ChatMessageItem(msg: ChatMessage, currentLanguage: IndianLanguage) {
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold
                     )
+                    if (msg.mediaUri != null && msg.transferProgress >= 1f) {
+                        Text(
+                            text = UiText.get(currentLanguage, "save"),
+                            color = EmeraldGreen,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.clickable {
+                                pendingSaveUri = Uri.parse(msg.mediaUri)
+                                saveLauncher.launch(msg.mediaName ?: "Kavach_media")
+                            }.padding(vertical = 6.dp)
+                        )
+                    }
                 }
 
                 if (msg.text.isNotBlank()) {
