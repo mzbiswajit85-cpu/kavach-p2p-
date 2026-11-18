@@ -60,6 +60,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.AppStrings
+import com.example.model.CallStatus
+import com.example.model.CallType
 import com.example.model.UiText
 import com.example.model.DeviceManager
 import com.example.model.IndianLanguage
@@ -88,9 +90,13 @@ fun MainDashboardScreen(
     val connectionStatus by p2pEngine.connectionStatus.collectAsState()
     val isPaired = connectionStatus == P2pConnectionStatus.PAIRED_UNLOCKED
     val peerName by p2pEngine.peerUsername.collectAsState()
+    val callStatus by p2pEngine.callStatus.collectAsState()
+    val callType by p2pEngine.callType.collectAsState()
 
     var activeAlertText by remember { mutableStateOf<String?>(null) }
     var showLanguageMenu by remember { mutableStateOf(false) }
+    // full-screen video call: no top bar, no bottom bar
+    val inVideoCall = callStatus == CallStatus.CONNECTED && callType == CallType.VIDEO && selectedTab == 0
 
     LaunchedEffect(Unit) {
         p2pEngine.latestAlert.collect { alert ->
@@ -113,11 +119,11 @@ fun MainDashboardScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(BlackBackground)
-            .statusBarsPadding()
+            .then(if (inVideoCall) Modifier else Modifier.statusBarsPadding())
             .testTag("main_dashboard_scaffold"),
         containerColor = BlackBackground,
         topBar = {
-            Surface(
+            if (!inVideoCall) Surface(
                 modifier = Modifier.fillMaxWidth(),
                 color = DarkSurface,
                 border = androidx.compose.foundation.BorderStroke(0.dp, Color.Transparent)
@@ -197,7 +203,7 @@ fun MainDashboardScreen(
             }
         },
         bottomBar = {
-            NavigationBar(
+            if (!inVideoCall) NavigationBar(
                 modifier = Modifier
                     .navigationBarsPadding()
                     .testTag("bottom_nav_bar"),
