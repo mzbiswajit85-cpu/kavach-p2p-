@@ -24,15 +24,31 @@ class DeviceManager(private val context: Context) {
     companion object {
         const val LOCK_DURATION_DAYS = 15L
         val LOCK_DURATION_MS = TimeUnit.DAYS.toMillis(LOCK_DURATION_DAYS)
-        private const val KEY_BOUND_USERNAME = "bound_account_username"
+
+        // The username and password are NEVER stored as text any more - only one-way hashes.
+        private const val KEY_USER_HASH = "bound_user_hash"
+        private const val KEY_FULL_HASH = "bound_user_password_hash"
         private const val KEY_BOUND_TIMESTAMP = "bound_account_timestamp"
         private const val KEY_CACHED_IMEI = "cached_device_imei"
+
+        /** What the screens show instead of the real account name. */
+        const val HIDDEN_ACCOUNT = "••••••••"
     }
 
+    private fun sha256(text: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(text.toByteArray())
+        return digest.joinToString("") { "%02x".format(it) }
+    }
+
+    private fun userHash(username: String) =
+        sha256("kavach-lock-user:${username.trim().lowercase()}")
+
+    private fun fullHash(username: String, password: String) =
+        sha256("kavach-lock-full:${username.trim().lowercase()}:${password.trim()}")
+
     /**
-     * Resolves device hardware identifier or IMEI.
-     * Gracefully checks TelephonyManager (catching SecurityException on Android 10+),
-     * and falls back to a deterministic 15-digit hardware IMEI-equivalent derived from Android ID.
+     * Resolves a device identifier. Real IMEI cannot be read on Android 10+, so an app-generated
+     * 15-digit device id (derived from Android ID) is used.
      */
     @SuppressLint("HardwareIds")
     fun getDeviceImei(): String {
@@ -55,7 +71,6 @@ class DeviceManager(private val context: Context) {
             val androidId = Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID) ?: "UNKNOWN_DEVICE"
             val raw = "${Build.MANUFACTURER}_${Build.MODEL}_$androidId"
             val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray())
-            // Format into realistic 15-digit IMEI format: 86 (India/Asia TAC) + 13 digits
             val numberStr = digest.fold("") { str, b -> str + String.format("%02d", (b.toInt() and 0xFF) % 100) }
             val sanitized = numberStr.filter { it.isDigit() }.take(13).padStart(13, '7')
             detectedImei = "86$sanitized"
@@ -66,33 +81,41 @@ class DeviceManager(private val context: Context) {
     }
 
     /**
-     * Validates whether this device is locked to another account within the 15-day period.
+     * Validates whether this device may log in with this account.
+     * Within 15 days the device is tied to ONE account = username + password together.
+     * (An empty [password] only checks the username - kept so older screens still compile.)
      */
-    fun checkAccountAccess(requestedUsername: String): DeviceLockResult {
-        val boundAccount = prefs.getString(KEY_BOUND_USERNAME, null)
+    fun checkAccountAccess(requestedUsername: String, password: String = ""): DeviceLockResult {
+        val boundUserHash = prefs.getString(KEY_USER_HASH, null)
         val boundTime = prefs.getLong(KEY_BOUND_TIMESTAMP, 0L)
         val now = System.currentTimeMillis()
 
-        if (boundAccount == null) {
-            // First time login - bind device
-            bindAccount(requestedUsername, now)
+        if (boundUserHash == null) {
+            // First time login (or older version without hashes) - bind device
+            bindAccount(requestedUsername, password, now)
             return DeviceLockResult.Allowed
         }
 
         val elapsed = now - boundTime
         if (elapsed >= LOCK_DURATION_MS) {
-            // 15 days expired, rebind to new user
-            bindAccount(requestedUsername, now)
+            // 15 days expired, rebind to the new account
+            bindAccount(requestedUsername, password, now)
             return DeviceLockResult.Allowed
         }
 
-        // Within 15-day window
-        if (boundAccount.equals(requestedUsername.trim(), ignoreCase = true)) {
-            // Same user allowed
-            return DeviceLockResult.Allowed
+        // Within the 15-day window
+        if (boundUserHash == userHash(requestedUsername)) {
+            if (password.isEmpty()) return DeviceLockResult.Allowed
+            val boundFull = prefs.getString(KEY_FULL_HASH, null)
+            if (boundFull == null) {
+                // account was bound before passwords were checked: remember the password now
+                prefs.edit().putString(KEY_FULL_HASH, fullHash(requestedUsername, password)).apply()
+                return DeviceLockResult.Allowed
+            }
+            if (boundFull == fullHash(requestedUsername, password)) return DeviceLockResult.Allowed
         }
 
-        // Different user attempting login within 15-day lockout
+        // Different username, or same username with a different password
         val remainingMs = LOCK_DURATION_MS - elapsed
         val remainingDays = TimeUnit.MILLISECONDS.toDays(remainingMs)
         val remainingHours = TimeUnit.MILLISECONDS.toHours(remainingMs) % 24
@@ -100,29 +123,35 @@ class DeviceManager(private val context: Context) {
             .format(java.util.Date(boundTime + LOCK_DURATION_MS))
 
         return DeviceLockResult.Blocked(
-            boundUsername = boundAccount,
+            boundUsername = HIDDEN_ACCOUNT,
             daysRemaining = remainingDays.coerceAtLeast(0),
             hoursRemaining = remainingHours.coerceAtLeast(0),
             expiryDateStr = expiryDateStr
         )
     }
 
-    fun bindAccount(username: String, timestamp: Long = System.currentTimeMillis()) {
-        prefs.edit()
-            .putString(KEY_BOUND_USERNAME, username.trim())
+    fun bindAccount(username: String, password: String = "", timestamp: Long = System.currentTimeMillis()) {
+        val editor = prefs.edit()
+            .putString(KEY_USER_HASH, userHash(username))
             .putLong(KEY_BOUND_TIMESTAMP, timestamp)
-            .apply()
+            .remove("bound_account_username")   // old versions stored the name as text
+        if (password.isNotEmpty()) editor.putString(KEY_FULL_HASH, fullHash(username, password))
+        else editor.remove(KEY_FULL_HASH)
+        editor.apply()
     }
 
+    /** The account name is never shown: screens get "••••••••" instead. */
     fun getBoundAccountInfo(): Pair<String?, Long> {
-        val user = prefs.getString(KEY_BOUND_USERNAME, null)
+        val bound = prefs.getString(KEY_USER_HASH, null)
         val time = prefs.getLong(KEY_BOUND_TIMESTAMP, 0L)
-        return Pair(user, time)
+        return Pair(if (bound != null) HIDDEN_ACCOUNT else null, time)
     }
 
     fun resetLockForTesting() {
         prefs.edit()
-            .remove(KEY_BOUND_USERNAME)
+            .remove(KEY_USER_HASH)
+            .remove(KEY_FULL_HASH)
+            .remove("bound_account_username")
             .remove(KEY_BOUND_TIMESTAMP)
             .apply()
     }
