@@ -78,6 +78,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.model.AppStrings
+import com.example.model.UiText
 import com.example.model.CallStatus
 import com.example.model.CallType
 import com.example.model.IndianLanguage
@@ -237,13 +238,13 @@ private fun CallingDashboardView(
                 Spacer(modifier = Modifier.width(10.dp))
                 Column {
                     Text(
-                        text = if (isPaired) "Pairing Successful" else "Pairing Not Successful",
+                        text = if (isPaired) UiText.get(currentLanguage, "pairing_ok") else UiText.get(currentLanguage, "pairing_fail"),
                         color = if (isPaired) EmeraldGreen else NeonRedBright,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = if (isPaired) "Paired devices: ${android.os.Build.MODEL} ↔ $peerName" else "Core Rule: Locked until internet P2P pairing is established.",
+                        text = if (isPaired) "${UiText.get(currentLanguage, "paired_devices")} ${android.os.Build.MODEL} ↔ $peerName" else UiText.get(currentLanguage, "core_rule"),
                         color = TextSecondary,
                         fontSize = 11.sp
                     )
@@ -296,7 +297,7 @@ private fun CallingDashboardView(
                             color = if (isPaired) Color.White else TextMuted
                         )
                         Text(
-                            text = if (isPaired) "Direct P2P Voice Stream" else "Locked (Requires P2P Link)",
+                            text = if (isPaired) UiText.get(currentLanguage, "voice_stream") else UiText.get(currentLanguage, "locked_link"),
                             fontSize = 12.sp,
                             color = TextMuted
                         )
@@ -373,7 +374,7 @@ private fun CallingDashboardView(
                             color = if (isPaired) Color.White else TextMuted
                         )
                         Text(
-                            text = if (isPaired) "Front/Back HD Video" else "Locked (Requires P2P Link)",
+                            text = if (isPaired) UiText.get(currentLanguage, "video_hd") else UiText.get(currentLanguage, "locked_link"),
                             fontSize = 12.sp,
                             color = TextMuted
                         )
@@ -449,13 +450,13 @@ private fun CallingDashboardView(
                         ) {
                             Column {
                                 Text(
-                                    text = "Call with ${rec.peerName}",
+                                    text = "${UiText.get(currentLanguage, "call_with")} ${rec.peerName}",
                                     color = Color.White,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 Text(
-                                    text = "Duration: ${rec.durationSeconds}s",
+                                    text = "${UiText.get(currentLanguage, "duration")}: ${rec.durationSeconds}s",
                                     color = TextMuted,
                                     fontSize = 11.sp
                                 )
@@ -524,7 +525,7 @@ private fun BouncingRingingView(
         verticalArrangement = Arrangement.Center
     ) {
         Text(
-            text = if (isIncoming) "Incoming P2P Call..." else AppStrings.get(currentLanguage, "calling_peer"),
+            text = if (isIncoming) UiText.get(currentLanguage, "incoming_call") else AppStrings.get(currentLanguage, "calling_peer"),
             color = EmeraldGreen,
             fontSize = 18.sp,
             fontWeight = FontWeight.Bold,
@@ -540,7 +541,7 @@ private fun BouncingRingingView(
         )
 
         Text(
-            text = if (callType == CallType.VIDEO) "Direct Video Stream" else "Direct Encrypted Audio",
+            text = if (callType == CallType.VIDEO) UiText.get(currentLanguage, "direct_video") else UiText.get(currentLanguage, "direct_audio"),
             color = TextMuted,
             fontSize = 13.sp,
             modifier = Modifier.padding(top = 4.dp)
