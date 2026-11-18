@@ -1,3 +1,4 @@
+
 package com.example.service
 
 import android.Manifest
@@ -149,20 +150,12 @@ class P2pEngine(private val context: Context) {
     private val _latestAlert = MutableSharedFlow<String>(extraBufferCapacity = 5)
     val latestAlert: SharedFlow<String> = _latestAlert.asSharedFlow()
 
-    // ---- screen sharing + touch dots
+    // ---- screen sharing (like WhatsApp: sharer's camera is replaced by the screen)
     private val _isScreenSharing = MutableStateFlow(false)
     val isScreenSharing: StateFlow<Boolean> = _isScreenSharing.asStateFlow()
 
     private val _remoteScreenSharing = MutableStateFlow(false)
     val remoteScreenSharing: StateFlow<Boolean> = _remoteScreenSharing.asStateFlow()
-
-    /** width / height of the screen the OTHER phone is sharing */
-    private val _remoteScreenAspect = MutableStateFlow(0.5f)
-    val remoteScreenAspect: StateFlow<Float> = _remoteScreenAspect.asStateFlow()
-
-    /** yellow dots (0..1 positions) where the other person touched OUR shared screen */
-    private val _touchDots = MutableStateFlow<List<TouchDot>>(emptyList())
-    val touchDots: StateFlow<List<TouchDot>> = _touchDots.asStateFlow()
 
     /** the UI (MainActivity) listens to this and shows Android's "start screen capture" question */
     val screenShareRequest = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
@@ -686,16 +679,10 @@ class P2pEngine(private val context: Context) {
                 "SCREEN_SHARE" -> {
                     val on = json.optBoolean("on", false)
                     _remoteScreenSharing.value = on
-                    if (on) {
-                        val w = json.optInt("w", 0)
-                        val h = json.optInt("h", 0)
-                        if (w > 0 && h > 0) _remoteScreenAspect.value = w.toFloat() / h.toFloat()
-                    }
+                    // While the other person shares his screen we stop SENDING our camera picture
+                    // (our own small preview stays). Saves data + battery on both phones.
+                    if (!_isScreenSharing.value) setCameraSending(!on)
                 }
-                "TOUCH" -> onRemoteTouch(
-                    json.optDouble("x", 0.0).toFloat(),
-                    json.optDouble("y", 0.0).toFloat()
-                )
                 "DISCONNECT" -> connectionLost()
             }
         } catch (_: Exception) {
@@ -1072,11 +1059,28 @@ class P2pEngine(private val context: Context) {
         }
     }
 
+    /** Starts / stops uploading our camera picture. Local preview is not affected. */
+    private fun setCameraSending(on: Boolean) {
+        try {
+            val sender = videoSender ?: return
+            val params = sender.parameters
+            if (params.encodings.isNotEmpty()) {
+                params.encodings[0].active = on
+                sender.setParameters(params)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
     /** Button "share screen": start (asks Android for permission) or stop. */
     fun requestScreenShare() {
         if (_callStatus.value != CallStatus.CONNECTED || _callType.value != CallType.VIDEO) return
         if (_isScreenSharing.value) {
             stopScreenShare(true, true)
+            return
+        }
+        if (_remoteScreenSharing.value) {
+            _latestAlert.tryEmit("অপর ব্যক্তি স্ক্রিন শেয়ার করছেন (The other person is sharing his screen)")
             return
         }
         screenShareRequest.tryEmit(Unit)
@@ -1111,10 +1115,10 @@ class P2pEngine(private val context: Context) {
                 }
             })
             sc.initialize(helper, appCtx, src.capturerObserver)
-            sc.startCapture(w, h, 24)
+            sc.startCapture(w, h, 15)
             screenCapturer = sc
             _isScreenSharing.value = true
-            applyRawBitrate(4_000_000)
+            applyRawBitrate(1_500_000)
             sendControl("SCREEN_SHARE") {
                 put("on", true)
                 put("w", w)
@@ -1150,27 +1154,6 @@ class P2pEngine(private val context: Context) {
         if (_isScreenSharing.value) {
             _isScreenSharing.value = false
             if (notifyPeer) sendControl("SCREEN_SHARE") { put("on", false) }
-        }
-    }
-
-    /** The other person touched our shared screen: show a yellow dot. */
-    private fun onRemoteTouch(x: Float, y: Float) {
-        if (!_isScreenSharing.value) return
-        val dot = TouchDot(x.coerceIn(0f, 1f), y.coerceIn(0f, 1f), System.nanoTime())
-        _touchDots.update { (it + dot).takeLast(12) }
-        ScreenShareService.addDot(dot.x, dot.y)
-        scope.launch {
-            delay(800)
-            _touchDots.update { list -> list.filter { d -> d.id != dot.id } }
-        }
-    }
-
-    /** We (the viewer) touched the other person's shared screen at (x, y) = 0..1. */
-    fun sendTouch(x: Float, y: Float) {
-        if (!_remoteScreenSharing.value) return
-        sendControl("TOUCH") {
-            put("x", x.toDouble())
-            put("y", y.toDouble())
         }
     }
 
@@ -1396,7 +1379,7 @@ class P2pEngine(private val context: Context) {
         private const val MAX_BUFFERED_BYTES = 1L * 1024 * 1024
 
         // Screen sharing: longest side of the shared picture (pixels)
-        private const val SCREEN_SHARE_MAX_SIDE = 1920
+        private const val SCREEN_SHARE_MAX_SIDE = 1280
 
         // Highest camera mode the app will ever pick: 4K (3840 x 2160).
         // If a phone gets too hot / laggy at 4K, lower this to 1920L * 1080 (Full HD).
@@ -1409,5 +1392,4 @@ class P2pEngine(private val context: Context) {
     }
 }
 
-/** A yellow touch dot: x / y are 0..1 positions on the shared screen. */
-data class TouchDot(val x: Float, val y: Float, val id: Long)
+
