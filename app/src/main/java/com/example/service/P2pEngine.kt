@@ -1043,7 +1043,7 @@ class P2pEngine(private val context: Context) {
     }
 
     // ================================================================ FILES (real, chunked over DataChannel)
-    /** Sends a photo/video/file (up to 100 MB) straight to the other phone in 16 KB chunks. */
+    /** Sends a photo/video/file (up to 1 GB) straight to the other phone in 16 KB chunks. */
     fun sendMediaFile(uri: Uri, mimeType: String, fileName: String, fileSize: Long) {
         if (_connectionStatus.value != P2pConnectionStatus.PAIRED_UNLOCKED) return
         val ch = dc ?: return
@@ -1059,7 +1059,7 @@ class P2pEngine(private val context: Context) {
             return
         }
         if (size > MAX_FILE_BYTES) {
-            _latestAlert.tryEmit("File exceeds 100 MB limit!")
+            _latestAlert.tryEmit("File exceeds 1 GB limit!")
             return
         }
 
@@ -1233,7 +1233,7 @@ class P2pEngine(private val context: Context) {
     }
 
     companion object {
-        private const val MAX_FILE_BYTES = 100L * 1024 * 1024
+        private const val MAX_FILE_BYTES = 1024L * 1024 * 1024
         private const val CHUNK_BYTES = 16 * 1024
         private const val MAX_BUFFERED_BYTES = 1L * 1024 * 1024
 
