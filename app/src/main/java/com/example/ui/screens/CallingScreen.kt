@@ -962,8 +962,8 @@ private fun ActiveVideoCallView(
         }
     }
 
-    // While WE share our screen, our own screen is NOT shown back to us (that would be a mirror
-    // inside a mirror). Big area = "You are sharing your screen" only (no camera tile, lighter).
+    // While WE share our screen: nothing extra is drawn (no text, no tile, no overlay) and our own
+    // screen is not shown back to us. Buttons appear only when the screen is tapped.
     // While the OTHER person shares: big = his screen (fitted, nothing cut off), small = our own camera.
     val mainTrack = when {
         isScreenSharing -> null
@@ -1004,32 +1004,7 @@ private fun ActiveVideoCallView(
             fit = mainFit,
             modifier = Modifier.fillMaxSize()
         )
-        if (isScreenSharing) {
-            // WhatsApp-like "You are sharing your screen" panel
-            Column(
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .padding(horizontal = 24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(
-                    text = UiText.get(currentLanguage, "ss_sharing"),
-                    color = Color.White,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-                Button(
-                    onClick = onToggleScreenShare,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0x33FF5252),
-                        contentColor = Color(0xFFFF8A80)
-                    )
-                ) {
-                    Text(text = UiText.get(currentLanguage, "ss_stop"), fontWeight = FontWeight.Bold)
-                }
-            }
-        } else if (mainTrack == null) {
+        if (!isScreenSharing && mainTrack == null) {
             Text(
                 text = AppStrings.get(currentLanguage, "waiting_video"),
                 color = TextMuted,
@@ -1086,25 +1061,6 @@ private fun ActiveVideoCallView(
                                 )
                             }
                         }
-                )
-            }
-        }
-
-        // ---- notice while the OTHER person shares his screen
-        if (remoteSharing && !isScreenSharing) {
-            Surface(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .statusBarsPadding()
-                    .padding(top = 52.dp, start = 12.dp, end = 124.dp),
-                shape = RoundedCornerShape(12.dp),
-                color = Color(0xCC1A1A22)
-            ) {
-                Text(
-                    text = UiText.get(currentLanguage, "ss_remote"),
-                    color = Color.White,
-                    fontSize = 12.sp,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                 )
             }
         }
@@ -1184,13 +1140,15 @@ private fun ActiveVideoCallView(
                         tag = "video_toggle_side_btn"
                     ) { onToggleVideo(); interactionTick++ }
 
-                    VideoCallButton(
-                        icon = if (isScreenSharing) Icons.Default.StopScreenShare else Icons.Default.ScreenShare,
-                        description = "Share Screen",
-                        containerColor = if (isScreenSharing) EmeraldGreen else Color(0xFF222230),
-                        iconTint = if (isScreenSharing) Color.Black else Color.White,
-                        tag = "screen_share_btn"
-                    ) { onToggleScreenShare(); interactionTick++ }
+                    if (!remoteSharing) {
+                        VideoCallButton(
+                            icon = if (isScreenSharing) Icons.Default.StopScreenShare else Icons.Default.ScreenShare,
+                            description = "Share Screen",
+                            containerColor = if (isScreenSharing) EmeraldGreen else Color(0xFF222230),
+                            iconTint = if (isScreenSharing) Color.Black else Color.White,
+                            tag = "screen_share_btn"
+                        ) { onToggleScreenShare(); interactionTick++ }
+                    }
 
                     VideoCallButton(
                         icon = Icons.Default.CallEnd,
