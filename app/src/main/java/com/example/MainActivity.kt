@@ -1,6 +1,9 @@
 package com.example
 
 import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.media.projection.MediaProjectionManager
 import android.os.Bundle
 import android.view.MotionEvent
 import androidx.activity.ComponentActivity
@@ -17,6 +20,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import com.example.model.DeviceManager
 import com.example.model.IndianLanguage
 import com.example.model.P2pConnectionStatus
@@ -81,11 +85,29 @@ fun KavachApp(
         // Permissions handled gracefully
     }
 
+    // SCREEN SHARING: the engine asks, Android shows its own "start recording / casting" question
+    val context = LocalContext.current
+    val projectionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val data = result.data
+        if (result.resultCode == Activity.RESULT_OK && data != null) {
+            p2pEngine.onScreenCapturePermission(data)
+        }
+    }
+    LaunchedEffect(Unit) {
+        p2pEngine.screenShareRequest.collect {
+            val mpm = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            projectionLauncher.launch(mpm.createScreenCaptureIntent())
+        }
+    }
+
     LaunchedEffect(Unit) {
         permissionLauncher.launch(
             arrayOf(
                 Manifest.permission.CAMERA,
-                Manifest.permission.RECORD_AUDIO
+                Manifest.permission.RECORD_AUDIO,
+                Manifest.permission.POST_NOTIFICATIONS
             )
         )
     }
