@@ -1,4 +1,3 @@
-
 package com.example.service
 
 import android.Manifest
@@ -78,7 +77,8 @@ import javax.crypto.spec.PBEKeySpec
  *  - Call control (ring / accept / reject / hang up) travels over the same DataChannel, so the
  *    other phone's button turns into Accept / Reject instantly.
  *  - Video quality: the camera's best supported 16:9 mode (up to 4K) is chosen automatically
- *    for the front and the back camera. WebRTC then lowers / raises quality by itself
+ *    for the front and the back camera, but never bigger than the OTHER phone can play
+ *    (the phones swap this limit when they pair). WebRTC then lowers / raises quality by itself
  *    depending on the internet speed.
  */
 class P2pEngine(private val context: Context) {
@@ -537,6 +537,7 @@ class P2pEngine(private val context: Context) {
         _connectionStatus.value = P2pConnectionStatus.PAIRED_UNLOCKED
         audioTonePlayer.playTone(587.33, 200)
         addSystemMessage("সরাসরি P2P কানেকশন চালু হয়েছে ✓  (Direct P2P connected)")
+        sendControl("VIDEO_CAPS") { put("maxPixels", deviceMaxDecodePixels()) }
         // Handshake finished: wipe our footprint from Firestore. Everything now flows directly.
         signaling?.leave()
         signaling = null
@@ -659,6 +660,8 @@ class P2pEngine(private val context: Context) {
                     applyRemoteSdp(p.getString("type"), p.getString("sdp"))
                 }
                 "ICE" -> applyRemoteIce(JSONObject(json.getString("payload")))
+
+                "VIDEO_CAPS" -> peerMaxPixels = json.optLong("maxPixels", Long.MAX_VALUE).coerceAtLeast(640L * 360)
 
                 "CALL_OFFER" -> onCallOffer(json)
                 "CALL_ACCEPT" -> onCallAccepted()
@@ -844,6 +847,35 @@ class P2pEngine(private val context: Context) {
     // ---------------------------------------------------------------- automatic best camera quality
     private class VideoMode(val width: Int, val height: Int, val fps: Int)
 
+    /** Largest picture (width*height) the OTHER phone told us it can play. Unknown = no limit. */
+    @Volatile private var peerMaxPixels: Long = Long.MAX_VALUE
+
+    /**
+     * What THIS phone's hardware video decoder can play (4K / 1440p / 1080p / 720p).
+     * Sent to the other phone so it does not send us a picture we cannot show.
+     */
+    private fun deviceMaxDecodePixels(): Long {
+        val sizes = listOf(3840 to 2160, 2560 to 1440, 1920 to 1080, 1280 to 720)
+        return try {
+            val decoders = android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS)
+                .codecInfos.filter { !it.isEncoder }
+            for ((w, h) in sizes) {
+                val ok = decoders.any { info ->
+                    listOf("video/avc", "video/x-vnd.on2.vp8").any { mime ->
+                        info.supportedTypes.any { it.equals(mime, ignoreCase = true) } &&
+                            try {
+                                info.getCapabilitiesForType(mime).videoCapabilities?.isSizeSupported(w, h) == true
+                            } catch (_: Exception) { false }
+                    }
+                }
+                if (ok) return w.toLong() * h
+            }
+            1280L * 720
+        } catch (_: Exception) {
+            1920L * 1080
+        }
+    }
+
     /**
      * Looks at what THIS camera really supports and picks the best 16:9 mode
      * (up to MAX_VIDEO_PIXELS = 4K). Front and back camera are checked separately.
@@ -858,7 +890,7 @@ class P2pEngine(private val context: Context) {
         if (all.isNullOrEmpty()) return fallback
 
         val usable = all.filter {
-            it.width.toLong() * it.height <= MAX_VIDEO_PIXELS && it.framerate.max >= 15_000
+            it.width.toLong() * it.height <= minOf(MAX_VIDEO_PIXELS, peerMaxPixels) && it.framerate.max >= 15_000
         }
         if (usable.isEmpty()) return fallback
 
@@ -870,7 +902,7 @@ class P2pEngine(private val context: Context) {
             compareBy({ it.width.toLong() * it.height }, { it.framerate.max })
         ) ?: return fallback
 
-        val fps = minOf(30, best.framerate.max / 1000).coerceAtLeast(15)
+        val fps = minOf(60, best.framerate.max / 1000).coerceAtLeast(15)
         return VideoMode(best.width, best.height, fps)
     }
 
@@ -1079,10 +1111,7 @@ class P2pEngine(private val context: Context) {
             stopScreenShare(true, true)
             return
         }
-        if (_remoteScreenSharing.value) {
-            _latestAlert.tryEmit("অপর ব্যক্তি স্ক্রিন শেয়ার করছেন (The other person is sharing his screen)")
-            return
-        }
+        if (_remoteScreenSharing.value) return   // only one person shares at a time (button is hidden anyway)
         screenShareRequest.tryEmit(Unit)
     }
 
@@ -1115,10 +1144,10 @@ class P2pEngine(private val context: Context) {
                 }
             })
             sc.initialize(helper, appCtx, src.capturerObserver)
-            sc.startCapture(w, h, 15)
+            sc.startCapture(w, h, 30)
             screenCapturer = sc
             _isScreenSharing.value = true
-            applyRawBitrate(1_500_000)
+            applyRawBitrate(6_000_000)
             sendControl("SCREEN_SHARE") {
                 put("on", true)
                 put("w", w)
@@ -1379,7 +1408,7 @@ class P2pEngine(private val context: Context) {
         private const val MAX_BUFFERED_BYTES = 1L * 1024 * 1024
 
         // Screen sharing: longest side of the shared picture (pixels)
-        private const val SCREEN_SHARE_MAX_SIDE = 1280
+        private const val SCREEN_SHARE_MAX_SIDE = 1920
 
         // Highest camera mode the app will ever pick: 4K (3840 x 2160).
         // If a phone gets too hot / laggy at 4K, lower this to 1920L * 1080 (Full HD).
