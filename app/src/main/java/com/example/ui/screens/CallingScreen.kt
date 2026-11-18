@@ -25,7 +25,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -59,7 +58,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -72,12 +70,6 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.ui.unit.IntOffset
-import kotlin.math.roundToInt
-import kotlinx.coroutines.delay
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -85,6 +77,34 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import android.app.Activity
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material.icons.filled.ScreenShare
+import androidx.compose.material.icons.filled.StopScreenShare
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import com.example.service.TouchDot
+import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 import com.example.model.AppStrings
 import com.example.model.UiText
 import com.example.model.CallStatus
@@ -109,12 +129,6 @@ fun CallingScreen(
 ) {
     val connectionStatus by p2pEngine.connectionStatus.collectAsState()
     val callStatus by p2pEngine.callStatus.collectAsState()
-    val activityView = LocalView.current
-    DisposableEffect(activityView, callStatus) {
-        val keepAwake = callStatus == CallStatus.CONNECTED || callStatus == CallStatus.RINGING_INCOMING || callStatus == CallStatus.RINGING_OUTGOING
-        if (keepAwake) activityView.keepScreenOn = true
-        onDispose { activityView.keepScreenOn = false }
-    }
     val callType by p2pEngine.callType.collectAsState()
     val isMicMuted by p2pEngine.isMicMuted.collectAsState()
     val isCameraFront by p2pEngine.isCameraFront.collectAsState()
@@ -129,14 +143,19 @@ fun CallingScreen(
     val isRecording by p2pEngine.callRecorder.isRecording.collectAsState()
     val recordings by p2pEngine.callRecorder.recordings.collectAsState()
     val playingId by p2pEngine.callRecorder.playingId.collectAsState()
+    val isScreenSharing by p2pEngine.isScreenSharing.collectAsState()
+    val remoteSharing by p2pEngine.remoteScreenSharing.collectAsState()
+    val remoteAspect by p2pEngine.remoteScreenAspect.collectAsState()
+    val touchDots by p2pEngine.touchDots.collectAsState()
 
     val isPaired = connectionStatus == P2pConnectionStatus.PAIRED_UNLOCKED
+    val fullScreenVideo = callStatus == CallStatus.CONNECTED && callType == CallType.VIDEO
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF07070A))
-            .then(if (callStatus == CallStatus.CONNECTED && callType == CallType.VIDEO) Modifier else Modifier.padding(16.dp))
+            .background(if (fullScreenVideo) Color.Black else Color(0xFF07070A))
+            .padding(if (fullScreenVideo) 0.dp else 16.dp)
             .testTag("calling_screen_container")
     ) {
         when {
@@ -150,6 +169,10 @@ fun CallingScreen(
                         isCameraFront = isCameraFront,
                         isVideoEnabled = isVideoEnabled,
                         isSpeakerMuted = isSpeakerMuted,
+                        isScreenSharing = isScreenSharing,
+                        remoteSharing = remoteSharing,
+                        remoteAspect = remoteAspect,
+                        touchDots = touchDots,
                         localVideo = localVideo,
                         remoteVideo = remoteVideo,
                         eglContext = p2pEngine.eglBaseContext,
@@ -157,6 +180,8 @@ fun CallingScreen(
                         onToggleMic = { p2pEngine.toggleMicMute() },
                         onSwitchCamera = { p2pEngine.toggleCameraDirection() },
                         onToggleVideo = { p2pEngine.toggleVideoEnabled() },
+                        onToggleScreenShare = { p2pEngine.requestScreenShare() },
+                        onSendTouch = { x, y -> p2pEngine.sendTouch(x, y) },
                         onEndCall = { p2pEngine.endCall() },
                         currentLanguage = currentLanguage
                     )
@@ -882,7 +907,10 @@ private fun ActiveAudioCallView(
 }
 
 /**
- * Active Video Call View with Live CameraX & Side Controls
+ * Full-screen video call.
+ *  - buttons appear on touch and hide again after a few seconds
+ *  - small picture-in-picture view: drag it anywhere, tap it to swap with the big picture
+ *  - screen sharing (video call keeps running) with yellow touch dots
  */
 @Composable
 private fun ActiveVideoCallView(
@@ -892,6 +920,10 @@ private fun ActiveVideoCallView(
     isCameraFront: Boolean,
     isVideoEnabled: Boolean,
     isSpeakerMuted: Boolean,
+    isScreenSharing: Boolean,
+    remoteSharing: Boolean,
+    remoteAspect: Float,
+    touchDots: List<TouchDot>,
     localVideo: VideoTrack?,
     remoteVideo: VideoTrack?,
     eglContext: EglBase.Context,
@@ -899,104 +931,410 @@ private fun ActiveVideoCallView(
     onToggleMic: () -> Unit,
     onSwitchCamera: () -> Unit,
     onToggleVideo: () -> Unit,
+    onToggleScreenShare: () -> Unit,
+    onSendTouch: (Float, Float) -> Unit,
     onEndCall: () -> Unit,
     currentLanguage: IndianLanguage
 ) {
+    val context = LocalContext.current
+    val view = LocalView.current
     val durationFormatted = remember(durationSeconds) {
-        String.format("%02d:%02d", durationSeconds / 60, durationSeconds % 60)
+        val m = durationSeconds / 60
+        val s = durationSeconds % 60
+        String.format("%02d:%02d", m, s)
     }
-    var controlsVisible by remember { mutableStateOf(true) }
+
+    // real full screen + keep the screen awake (only this window, phone settings are not touched)
+    DisposableEffect(Unit) {
+        val window = (view.context as? Activity)?.window
+        val controller = window?.let { WindowCompat.getInsetsController(it, view) }
+        controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller?.hide(WindowInsetsCompat.Type.systemBars())
+        view.keepScreenOn = true
+        onDispose {
+            controller?.show(WindowInsetsCompat.Type.systemBars())
+            view.keepScreenOn = false
+        }
+    }
+
     var swapped by remember { mutableStateOf(false) }
-    var pipOffsetX by remember { mutableStateOf(0f) }
-    var pipOffsetY by remember { mutableStateOf(0f) }
-    LaunchedEffect(controlsVisible) {
-        if (controlsVisible) { delay(3500); controlsVisible = false }
+    var controlsVisible by remember { mutableStateOf(true) }
+    var interactionTick by remember { mutableIntStateOf(0) }
+    var pipPos by remember { mutableStateOf<Offset?>(null) }
+    var localTouch by remember { mutableStateOf<Offset?>(null) }
+    var localTouchTick by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(controlsVisible, interactionTick) {
+        if (controlsVisible) {
+            delay(4000)
+            controlsVisible = false
+        }
     }
+    LaunchedEffect(localTouchTick) {
+        if (localTouch != null) {
+            delay(600)
+            localTouch = null
+        }
+    }
+
+    val canOverlay = remember(isScreenSharing) { Settings.canDrawOverlays(context) }
+    val canPoint = remoteSharing && !swapped
     val mainTrack = if (swapped) localVideo else remoteVideo
     val pipTrack = if (swapped) remoteVideo else localVideo
+    val mainFit = if (swapped) isScreenSharing else remoteSharing
+    val pipFit = if (swapped) remoteSharing else isScreenSharing
+    val localMirror = isCameraFront && !isScreenSharing
 
-    Box(
-        modifier = Modifier.fillMaxSize().background(Color.Black)
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
             .testTag("active_video_call_view")
-            .clickable { controlsVisible = !controlsVisible }
     ) {
+        val density = LocalDensity.current
+        val wPx = with(density) { maxWidth.toPx() }
+        val hPx = with(density) { maxHeight.toPx() }
+        val pipWPx = with(density) { 100.dp.toPx() }
+        val pipHPx = with(density) { 140.dp.toPx() }
+        val marginPx = with(density) { 12.dp.toPx() }
+        val topPx = with(density) { 56.dp.toPx() }
+        val defaultPip = Offset(wPx - pipWPx - marginPx, topPx)
+        val currentPip = pipPos ?: defaultPip
+
+        // ---- big picture
         WebRtcVideoView(
-            track = mainTrack, eglContext = eglContext,
-            mirror = if (swapped) isCameraFront else false,
-            overlay = false, modifier = Modifier.fillMaxSize()
+            track = mainTrack,
+            eglContext = eglContext,
+            mirror = swapped && localMirror,
+            overlay = false,
+            fit = mainFit,
+            modifier = Modifier.fillMaxSize()
         )
         if (mainTrack == null) {
-            Text(AppStrings.get(currentLanguage, "waiting_video"), color = Color.White,
-                modifier = Modifier.align(Alignment.Center))
-        }
-
-        if (pipTrack != null) {
-            WebRtcVideoView(
-                track = pipTrack, eglContext = eglContext,
-                mirror = if (swapped) false else isCameraFront,
-                overlay = true,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(12.dp)
-                    .offset { IntOffset(pipOffsetX.roundToInt(), pipOffsetY.roundToInt()) }
-                    .size(112.dp, 154.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .border(2.dp, Color.White.copy(alpha = .75f), RoundedCornerShape(12.dp))
-                    .pointerInput(Unit) {
-                        detectDragGestures(onDrag = { change, drag ->
-                            change.consume(); pipOffsetX += drag.x; pipOffsetY += drag.y
-                        })
-                    }
-                    .clickable { swapped = !swapped; controlsVisible = true }
+            Text(
+                text = AppStrings.get(currentLanguage, "waiting_video"),
+                color = TextMuted,
+                fontSize = 16.sp,
+                modifier = Modifier.align(Alignment.Center)
             )
         }
 
-        AnimatedVisibility(
-            visible = controlsVisible,
-            enter = fadeIn(), exit = fadeOut(),
-            modifier = Modifier.align(Alignment.TopCenter).padding(top = 14.dp)
-        ) {
-            Surface(shape = RoundedCornerShape(20.dp), color = Color.Black.copy(alpha = .72f)) {
-                Text("$peerName • $durationFormatted", color = Color.White,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
-                    fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        // ---- touch layer: tap = show / hide buttons, touch on the other person's shared screen = yellow dot
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(canPoint, remoteAspect) {
+                    val sz = size
+                    var lastSent = 0L
+                    val send: (Offset) -> Unit = { pos ->
+                        val n = normalizeInContent(pos, sz, remoteAspect)
+                        if (n != null) {
+                            onSendTouch(n.first, n.second)
+                            localTouch = pos
+                            localTouchTick++
+                        }
+                    }
+                    awaitPointerEventScope {
+                        var downPos = Offset.Zero
+                        var moved = false
+                        while (true) {
+                            val ev = awaitPointerEvent()
+                            val ch = ev.changes.firstOrNull() ?: continue
+                            if (ch.pressed && !ch.previousPressed) {
+                                downPos = ch.position
+                                moved = false
+                                if (canPoint) {
+                                    lastSent = System.currentTimeMillis()
+                                    send(ch.position)
+                                }
+                            } else if (ch.pressed) {
+                                if ((ch.position - downPos).getDistance() > 24f) moved = true
+                                val now = System.currentTimeMillis()
+                                if (canPoint && now - lastSent > 60) {
+                                    lastSent = now
+                                    send(ch.position)
+                                }
+                            } else if (!ch.pressed && ch.previousPressed) {
+                                if (!moved) {
+                                    controlsVisible = !controlsVisible
+                                    interactionTick++
+                                }
+                            }
+                        }
+                    }
+                }
+        )
+
+        // yellow dots: where the other person touched OUR shared screen
+        if (isScreenSharing) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                touchDots.forEach { d ->
+                    drawCircle(
+                        color = Color(0xFFFFEB3B).copy(alpha = 0.9f),
+                        radius = 26.dp.toPx(),
+                        center = Offset(d.x * size.width, d.y * size.height)
+                    )
+                }
+            }
+        }
+        // our own touch feedback while we point at the other person's screen
+        localTouch?.let { p ->
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                drawCircle(
+                    color = Color(0xFFFFEB3B).copy(alpha = 0.8f),
+                    radius = 22.dp.toPx(),
+                    center = p
+                )
             }
         }
 
+        // ---- small picture-in-picture: drag anywhere, tap = swap
+        if (pipTrack != null) {
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset(currentPip.x.roundToInt(), currentPip.y.roundToInt()) }
+                    .size(width = 100.dp, height = 140.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .border(1.dp, Color.White.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+            ) {
+                WebRtcVideoView(
+                    track = pipTrack,
+                    eglContext = eglContext,
+                    mirror = !swapped && localMirror,
+                    overlay = true,
+                    fit = pipFit,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(Unit) {
+                            detectTapGestures(onTap = {
+                                swapped = !swapped
+                                interactionTick++
+                            })
+                        }
+                        .pointerInput(Unit) {
+                            detectDragGestures { change, drag ->
+                                change.consume()
+                                val cur = pipPos ?: defaultPip
+                                pipPos = Offset(
+                                    (cur.x + drag.x).coerceIn(0f, wPx - pipWPx),
+                                    (cur.y + drag.y).coerceIn(0f, hPx - pipHPx)
+                                )
+                            }
+                        }
+                )
+            }
+        }
+
+        // ---- screen sharing notices (always visible while sharing)
+        if (isScreenSharing || remoteSharing) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .statusBarsPadding()
+                    .padding(top = 52.dp, start = 12.dp, end = 124.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0xCC1A1A22),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFFFEB3B).copy(alpha = 0.7f))
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                        if (isScreenSharing) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = UiText.get(currentLanguage, "ss_sharing"),
+                                    color = Color.White,
+                                    fontSize = 12.sp,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                TextButton(onClick = onToggleScreenShare) {
+                                    Text(
+                                        text = UiText.get(currentLanguage, "ss_stop"),
+                                        color = NeonRedBright,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                            if (!canOverlay) {
+                                TextButton(onClick = {
+                                    try {
+                                        context.startActivity(
+                                            Intent(
+                                                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                                Uri.parse("package:${context.packageName}")
+                                            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        )
+                                    } catch (_: Exception) {
+                                    }
+                                }) {
+                                    Text(
+                                        text = UiText.get(currentLanguage, "ss_overlay"),
+                                        color = Color(0xFFFFEB3B),
+                                        fontSize = 11.sp
+                                    )
+                                }
+                            }
+                        } else {
+                            Text(
+                                text = UiText.get(currentLanguage, "ss_remote"),
+                                color = Color.White,
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // ---- auto-hiding top bar + buttons
         AnimatedVisibility(
             visible = controlsVisible,
-            enter = fadeIn(), exit = fadeOut(),
-            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp)
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.fillMaxSize()
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(.94f)
-                    .background(Color.Black.copy(alpha = .78f), RoundedCornerShape(32.dp))
-                    .padding(horizontal = 8.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = onSwitchCamera) {
-                    Icon(Icons.Default.Cameraswitch, "Switch camera", tint = Color.White)
+            Box(modifier = Modifier.fillMaxSize()) {
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .statusBarsPadding()
+                        .padding(top = 12.dp),
+                    shape = RoundedCornerShape(20.dp),
+                    color = Color.Black.copy(alpha = 0.65f),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.2f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(EmeraldGreen)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "$peerName • $durationFormatted",
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
-                IconButton(onClick = onToggleSpeakerMute) {
-                    Icon(if (isSpeakerMuted) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
-                        "Speaker", tint = if (isSpeakerMuted) NeonRedBright else Color.White)
-                }
-                IconButton(onClick = onToggleMic) {
-                    Icon(if (isMicMuted) Icons.Default.MicOff else Icons.Default.Mic,
-                        "Mute", tint = if (isMicMuted) NeonRedBright else Color.White)
-                }
-                IconButton(onClick = onToggleVideo) {
-                    Icon(if (isVideoEnabled) Icons.Default.Videocam else Icons.Default.VideocamOff,
-                        "Camera on or off", tint = if (isVideoEnabled) Color.White else NeonRedBright)
-                }
-                IconButton(onClick = onEndCall,
-                    modifier = Modifier.background(NeonRed, CircleShape)) {
-                    Icon(Icons.Default.CallEnd, "End call", tint = Color.White)
+
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .background(Color.Black.copy(alpha = 0.45f))
+                        .padding(horizontal = 8.dp, vertical = 16.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    VideoCallButton(
+                        icon = Icons.Default.Cameraswitch,
+                        description = "Switch Camera",
+                        containerColor = Color(0xFF222230),
+                        iconTint = EmeraldGreen,
+                        tag = "switch_camera_side_btn"
+                    ) { onSwitchCamera(); interactionTick++ }
+
+                    VideoCallButton(
+                        icon = if (isMicMuted) Icons.Default.MicOff else Icons.Default.Mic,
+                        description = "Mute Mic",
+                        containerColor = if (isMicMuted) NeonRed else Color(0xFF222230),
+                        tag = "mic_side_btn"
+                    ) { onToggleMic(); interactionTick++ }
+
+                    VideoCallButton(
+                        icon = if (isSpeakerMuted) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
+                        description = "Speaker",
+                        containerColor = if (isSpeakerMuted) NeonRed else Color(0xFF222230),
+                        tag = "speaker_mute_side_btn"
+                    ) { onToggleSpeakerMute(); interactionTick++ }
+
+                    VideoCallButton(
+                        icon = if (isVideoEnabled) Icons.Default.Videocam else Icons.Default.VideocamOff,
+                        description = "Toggle Video",
+                        containerColor = if (!isVideoEnabled) NeonRed else Color(0xFF222230),
+                        tag = "video_toggle_side_btn"
+                    ) { onToggleVideo(); interactionTick++ }
+
+                    VideoCallButton(
+                        icon = if (isScreenSharing) Icons.Default.StopScreenShare else Icons.Default.ScreenShare,
+                        description = "Share Screen",
+                        containerColor = if (isScreenSharing) EmeraldGreen else Color(0xFF222230),
+                        iconTint = if (isScreenSharing) Color.Black else Color.White,
+                        tag = "screen_share_btn"
+                    ) { onToggleScreenShare(); interactionTick++ }
+
+                    VideoCallButton(
+                        icon = Icons.Default.CallEnd,
+                        description = "End Call",
+                        containerColor = NeonRed,
+                        tag = "end_video_call_btn",
+                        size = 56.dp
+                    ) { onEndCall() }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun VideoCallButton(
+    icon: ImageVector,
+    description: String,
+    containerColor: Color,
+    tag: String,
+    iconTint: Color = Color.White,
+    size: androidx.compose.ui.unit.Dp = 48.dp,
+    onClick: () -> Unit
+) {
+    IconButton(
+        onClick = onClick,
+        colors = IconButtonDefaults.iconButtonColors(containerColor = containerColor),
+        modifier = Modifier
+            .size(size)
+            .testTag(tag)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = description,
+            tint = iconTint,
+            modifier = Modifier.size(24.dp)
+        )
+    }
+}
+
+/**
+ * Turns a touch position inside the (letter-boxed) video into 0..1 numbers of the
+ * other person's real screen. Returns null when the touch was on the black border.
+ */
+private fun normalizeInContent(pos: Offset, size: IntSize, aspect: Float): Pair<Float, Float>? {
+    if (size.width <= 0 || size.height <= 0 || aspect <= 0f) return null
+    val w = size.width.toFloat()
+    val h = size.height.toFloat()
+    var cw = w
+    var ch = h
+    var ox = 0f
+    var oy = 0f
+    if (w / h > aspect) {
+        cw = h * aspect
+        ox = (w - cw) / 2f
+    } else {
+        ch = w / aspect
+        oy = (h - ch) / 2f
+    }
+    val nx = (pos.x - ox) / cw
+    val ny = (pos.y - oy) / ch
+    if (nx < 0f || nx > 1f || ny < 0f || ny > 1f) return null
+    return Pair(nx, ny)
 }
 
 /**
@@ -1008,7 +1346,8 @@ fun WebRtcVideoView(
     eglContext: EglBase.Context,
     mirror: Boolean,
     overlay: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    fit: Boolean = false
 ) {
     val context = LocalContext.current
     val renderer = remember {
@@ -1031,7 +1370,13 @@ fun WebRtcVideoView(
 
     AndroidView(
         factory = { renderer },
-        update = { it.setMirror(mirror) },
+        update = {
+            it.setMirror(mirror)
+            it.setScalingType(
+                if (fit) RendererCommon.ScalingType.SCALE_ASPECT_FIT
+                else RendererCommon.ScalingType.SCALE_ASPECT_FILL
+            )
+        },
         modifier = modifier
     )
 }
