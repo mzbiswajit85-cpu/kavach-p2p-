@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -58,6 +59,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -70,6 +72,12 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -101,6 +109,12 @@ fun CallingScreen(
 ) {
     val connectionStatus by p2pEngine.connectionStatus.collectAsState()
     val callStatus by p2pEngine.callStatus.collectAsState()
+    val activityView = LocalView.current
+    DisposableEffect(activityView, callStatus) {
+        val keepAwake = callStatus == CallStatus.CONNECTED || callStatus == CallStatus.RINGING_INCOMING || callStatus == CallStatus.RINGING_OUTGOING
+        if (keepAwake) activityView.keepScreenOn = true
+        onDispose { activityView.keepScreenOn = false }
+    }
     val callType by p2pEngine.callType.collectAsState()
     val isMicMuted by p2pEngine.isMicMuted.collectAsState()
     val isCameraFront by p2pEngine.isCameraFront.collectAsState()
@@ -122,7 +136,7 @@ fun CallingScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0xFF07070A))
-            .padding(16.dp)
+            .then(if (callStatus == CallStatus.CONNECTED && callType == CallType.VIDEO) Modifier else Modifier.padding(16.dp))
             .testTag("calling_screen_container")
     ) {
         when {
@@ -889,195 +903,98 @@ private fun ActiveVideoCallView(
     currentLanguage: IndianLanguage
 ) {
     val durationFormatted = remember(durationSeconds) {
-        val m = durationSeconds / 60
-        val s = durationSeconds % 60
-        String.format("%02d:%02d", m, s)
+        String.format("%02d:%02d", durationSeconds / 60, durationSeconds % 60)
     }
+    var controlsVisible by remember { mutableStateOf(true) }
+    var swapped by remember { mutableStateOf(false) }
+    var pipOffsetX by remember { mutableStateOf(0f) }
+    var pipOffsetY by remember { mutableStateOf(0f) }
+    LaunchedEffect(controlsVisible) {
+        if (controlsVisible) { delay(3500); controlsVisible = false }
+    }
+    val mainTrack = if (swapped) localVideo else remoteVideo
+    val pipTrack = if (swapped) remoteVideo else localVideo
 
     Box(
-        modifier = Modifier
-            .fillMaxSize()
+        modifier = Modifier.fillMaxSize().background(Color.Black)
             .testTag("active_video_call_view")
+            .clickable { controlsVisible = !controlsVisible }
     ) {
-        // Main view = the OTHER person's live video
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .clip(RoundedCornerShape(16.dp))
-                .background(Color(0xFF0F0F14)),
-            contentAlignment = Alignment.Center
-        ) {
-            WebRtcVideoView(
-                track = remoteVideo,
-                eglContext = eglContext,
-                mirror = false,
-                overlay = false,
-                modifier = Modifier.fillMaxSize()
-            )
-            if (remoteVideo == null) {
-                Text(
-                    text = AppStrings.get(currentLanguage, "waiting_video"),
-                    color = TextMuted,
-                    fontSize = 16.sp
-                )
-            }
+        WebRtcVideoView(
+            track = mainTrack, eglContext = eglContext,
+            mirror = if (swapped) isCameraFront else false,
+            overlay = false, modifier = Modifier.fillMaxSize()
+        )
+        if (mainTrack == null) {
+            Text(AppStrings.get(currentLanguage, "waiting_video"), color = Color.White,
+                modifier = Modifier.align(Alignment.Center))
         }
 
-        // Small self-view (picture-in-picture)
-        if (isVideoEnabled && localVideo != null) {
+        if (pipTrack != null) {
             WebRtcVideoView(
-                track = localVideo,
-                eglContext = eglContext,
-                mirror = isCameraFront,
+                track = pipTrack, eglContext = eglContext,
+                mirror = if (swapped) false else isCameraFront,
                 overlay = true,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(top = 64.dp, end = 12.dp)
-                    .size(width = 100.dp, height = 140.dp)
+                    .padding(12.dp)
+                    .offset { IntOffset(pipOffsetX.roundToInt(), pipOffsetY.roundToInt()) }
+                    .size(112.dp, 154.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .border(1.dp, Color.White.copy(alpha = 0.3f), RoundedCornerShape(12.dp))
+                    .border(2.dp, Color.White.copy(alpha = .75f), RoundedCornerShape(12.dp))
+                    .pointerInput(Unit) {
+                        detectDragGestures(onDrag = { change, drag ->
+                            change.consume(); pipOffsetX += drag.x; pipOffsetY += drag.y
+                        })
+                    }
+                    .clickable { swapped = !swapped; controlsVisible = true }
             )
         }
 
-        // Top Status Header (Timer & Peer Name)
-        Surface(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .padding(top = 16.dp),
-            shape = RoundedCornerShape(20.dp),
-            color = Color.Black.copy(alpha = 0.65f),
-            border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.2f))
+        AnimatedVisibility(
+            visible = controlsVisible,
+            enter = fadeIn(), exit = fadeOut(),
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = 14.dp)
+        ) {
+            Surface(shape = RoundedCornerShape(20.dp), color = Color.Black.copy(alpha = .72f)) {
+                Text("$peerName • $durationFormatted", color = Color.White,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+                    fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+
+        AnimatedVisibility(
+            visible = controlsVisible,
+            enter = fadeIn(), exit = fadeOut(),
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp)
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                modifier = Modifier.fillMaxWidth(.94f)
+                    .background(Color.Black.copy(alpha = .78f), RoundedCornerShape(32.dp))
+                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(EmeraldGreen)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "$peerName • $durationFormatted",
-                    color = Color.White,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
+                IconButton(onClick = onSwitchCamera) {
+                    Icon(Icons.Default.Cameraswitch, "Switch camera", tint = Color.White)
+                }
+                IconButton(onClick = onToggleSpeakerMute) {
+                    Icon(if (isSpeakerMuted) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
+                        "Speaker", tint = if (isSpeakerMuted) NeonRedBright else Color.White)
+                }
+                IconButton(onClick = onToggleMic) {
+                    Icon(if (isMicMuted) Icons.Default.MicOff else Icons.Default.Mic,
+                        "Mute", tint = if (isMicMuted) NeonRedBright else Color.White)
+                }
+                IconButton(onClick = onToggleVideo) {
+                    Icon(if (isVideoEnabled) Icons.Default.Videocam else Icons.Default.VideocamOff,
+                        "Camera on or off", tint = if (isVideoEnabled) Color.White else NeonRedBright)
+                }
+                IconButton(onClick = onEndCall,
+                    modifier = Modifier.background(NeonRed, CircleShape)) {
+                    Icon(Icons.Default.CallEnd, "End call", tint = Color.White)
+                }
             }
-        }
-
-        // Side-accessible options bar (Right Side)
-        Column(
-            modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .padding(end = 16.dp)
-                .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(28.dp))
-                .padding(vertical = 12.dp, horizontal = 6.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            // Switch front/back camera
-            IconButton(
-                onClick = onSwitchCamera,
-                colors = IconButtonDefaults.iconButtonColors(containerColor = Color(0xFF222230)),
-                modifier = Modifier
-                    .size(48.dp)
-                    .testTag("switch_camera_side_btn")
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Cameraswitch,
-                    contentDescription = "Switch Camera",
-                    tint = EmeraldGreen,
-                    modifier = Modifier.size(24.dp)
-                )
-            }
-
-            // Mic mute/unmute
-            IconButton(
-                onClick = onToggleMic,
-                colors = IconButtonDefaults.iconButtonColors(
-                    containerColor = if (isMicMuted) NeonRed else Color(0xFF222230)
-                ),
-                modifier = Modifier
-                    .size(48.dp)
-                    .testTag("mic_side_btn")
-            ) {
-                Icon(
-                    imageVector = if (isMicMuted) Icons.Default.MicOff else Icons.Default.Mic,
-                    contentDescription = "Mute Mic",
-                    tint = Color.White,
-                    modifier = Modifier.size(24.dp)
-                )
-            }
-
-            // Speaker off (mutes the other person's voice on this phone)
-            IconButton(
-                onClick = onToggleSpeakerMute,
-                colors = IconButtonDefaults.iconButtonColors(
-                    containerColor = if (isSpeakerMuted) NeonRed else Color(0xFF222230)
-                ),
-                modifier = Modifier
-                    .size(48.dp)
-                    .testTag("speaker_mute_side_btn")
-            ) {
-                Icon(
-                    imageVector = if (isSpeakerMuted) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
-                    contentDescription = "Speaker",
-                    tint = Color.White,
-                    modifier = Modifier.size(24.dp)
-                )
-            }
-
-            // Video on/off toggle
-            IconButton(
-                onClick = onToggleVideo,
-                colors = IconButtonDefaults.iconButtonColors(
-                    containerColor = if (!isVideoEnabled) NeonRed else Color(0xFF222230)
-                ),
-                modifier = Modifier
-                    .size(48.dp)
-                    .testTag("video_toggle_side_btn")
-            ) {
-                Icon(
-                    imageVector = if (isVideoEnabled) Icons.Default.Videocam else Icons.Default.VideocamOff,
-                    contentDescription = "Toggle Video",
-                    tint = Color.White,
-                    modifier = Modifier.size(24.dp)
-                )
-            }
-        }
-
-        // Bottom Prominent RED Disconnect Button
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Button(
-                onClick = onEndCall,
-                shape = CircleShape,
-                colors = ButtonDefaults.buttonColors(containerColor = NeonRed),
-                modifier = Modifier
-                    .size(68.dp)
-                    .testTag("end_video_call_btn")
-            ) {
-                Icon(
-                    imageVector = Icons.Default.CallEnd,
-                    contentDescription = "End Call",
-                    tint = Color.White,
-                    modifier = Modifier.size(34.dp)
-                )
-            }
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = AppStrings.get(currentLanguage, "end_call"),
-                color = NeonRedBright,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold
-            )
         }
     }
 }
