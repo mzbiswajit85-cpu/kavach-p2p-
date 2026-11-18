@@ -2,13 +2,12 @@ package com.example.ui.screens
 
 import android.net.Uri
 import android.provider.OpenableColumns
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -63,6 +62,17 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import android.widget.Toast
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.runtime.rememberCoroutineScope
+import com.example.service.MediaSaver
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.example.model.AppStrings
 import com.example.model.UiText
 import com.example.model.ChatMessage
@@ -89,6 +99,45 @@ fun ChatAndMediaScreen(
     val context = LocalContext.current
     val connectionStatus by p2pEngine.connectionStatus.collectAsState()
     val messages by p2pEngine.messages.collectAsState()
+
+    val scope = rememberCoroutineScope()
+    var autoDownload by remember { mutableStateOf(MediaSaver.isAutoDownload(context)) }
+    val autoSavedIds = remember { mutableSetOf<String>() }
+
+    // Auto-download ON: every file we RECEIVE is saved to the phone as soon as it is complete
+    LaunchedEffect(messages, autoDownload) {
+        if (autoDownload) {
+            messages.forEach { m ->
+                val uri = m.mediaUri
+                if (m.isMedia && m.sender != "me" && m.sender != "SYSTEM" &&
+                    m.transferProgress >= 1f && uri != null && m.id !in autoSavedIds
+                ) {
+                    autoSavedIds += m.id
+                    val ok = withContext(Dispatchers.IO) {
+                        MediaSaver.save(context, uri, m.mediaName ?: "kavach_file", m.mediaType ?: "application/octet-stream")
+                    }
+                    if (ok) {
+                        Toast.makeText(context, UiText.get(currentLanguage, "saved_ok"), Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }
+    }
+
+    // the Save button on a photo / video / file
+    val saveMedia: (ChatMessage) -> Unit = { m ->
+        scope.launch {
+            val uri = m.mediaUri
+            val ok = if (uri == null) false else withContext(Dispatchers.IO) {
+                MediaSaver.save(context, uri, m.mediaName ?: "kavach_file", m.mediaType ?: "application/octet-stream")
+            }
+            Toast.makeText(
+                context,
+                UiText.get(currentLanguage, if (ok) "saved_ok" else "save_failed"),
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
     val activeTransferProgress by p2pEngine.activeTransferProgress.collectAsState()
     val activeTransferStatus by p2pEngine.activeTransferStatus.collectAsState()
     val peerName by p2pEngine.peerUsername.collectAsState()
@@ -105,9 +154,9 @@ fun ChatAndMediaScreen(
         }
     }
 
-    // Android system picker: any file type; P2P engine enforces the 1 GB limit.
+    // Android file picker: ANY file (photo, video, audio, zip, apk, document ...) up to 1 GB
     val mediaPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
+        contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
         if (uri != null) {
             var fileName = "p2p_media_${System.currentTimeMillis()}"
@@ -124,7 +173,7 @@ fun ChatAndMediaScreen(
                 }
             } catch (_: Exception) {}
 
-            val mimeType = context.contentResolver.getType(uri) ?: "image/jpeg"
+            val mimeType = context.contentResolver.getType(uri) ?: "application/octet-stream"
             p2pEngine.sendMediaFile(uri, mimeType, fileName, fileSize)
         }
     }
@@ -174,6 +223,29 @@ fun ChatAndMediaScreen(
                     }
                 }
             }
+        }
+
+        // Auto-download ON / OFF
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = UiText.get(currentLanguage, "auto_download"),
+                color = TextSecondary,
+                fontSize = 12.sp
+            )
+            Switch(
+                checked = autoDownload,
+                onCheckedChange = {
+                    autoDownload = it
+                    MediaSaver.setAutoDownload(context, it)
+                },
+                colors = SwitchDefaults.colors(checkedTrackColor = EmeraldGreen)
+            )
         }
 
         // Active File Transfer Progress Bar
@@ -256,7 +328,7 @@ fun ChatAndMediaScreen(
             }
 
             items(messages) { msg ->
-                ChatMessageItem(msg = msg, currentLanguage = currentLanguage)
+                ChatMessageItem(msg = msg, currentLanguage = currentLanguage, onSave = saveMedia)
             }
         }
 
@@ -267,10 +339,10 @@ fun ChatAndMediaScreen(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Attach any file (maximum 1 GB)
+            // Attach File Button (any file, up to 1 GB)
             IconButton(
                 onClick = {
-                    mediaPickerLauncher.launch("*/*")
+                    mediaPickerLauncher.launch(arrayOf("*/*"))
                 },
                 enabled = isPaired,
                 modifier = Modifier
@@ -355,22 +427,7 @@ fun ChatAndMediaScreen(
 }
 
 @Composable
-fun ChatMessageItem(msg: ChatMessage, currentLanguage: IndianLanguage) {
-    val context = LocalContext.current
-    var pendingSaveUri by remember(msg.id) { mutableStateOf<Uri?>(null) }
-    val saveLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { targetUri ->
-        val sourceUri = pendingSaveUri
-        if (targetUri != null && sourceUri != null) {
-            try {
-                context.contentResolver.openInputStream(sourceUri)?.use { input ->
-                    context.contentResolver.openOutputStream(targetUri)?.use { output -> input.copyTo(output) }
-                } ?: throw IllegalStateException("Source file unavailable")
-                Toast.makeText(context, UiText.get(currentLanguage, "saved_ok"), Toast.LENGTH_SHORT).show()
-            } catch (_: Exception) {
-                Toast.makeText(context, UiText.get(currentLanguage, "save_failed"), Toast.LENGTH_SHORT).show()
-            }
-        }
-    }
+fun ChatMessageItem(msg: ChatMessage, currentLanguage: IndianLanguage, onSave: (ChatMessage) -> Unit = {}) {
     val isMe = msg.sender == "me"
     val isSystem = msg.sender == "SYSTEM"
 
@@ -427,58 +484,96 @@ fun ChatMessageItem(msg: ChatMessage, currentLanguage: IndianLanguage) {
 
                 Spacer(modifier = Modifier.height(4.dp))
 
-                // Media display if attached
+                // Media display if attached (never cropped, size + format on top of the picture, Save button)
                 if (msg.isMedia) {
-                    if (msg.mediaUri != null && msg.mediaType?.startsWith("image") == true) {
-                        AsyncImage(
-                            model = msg.mediaUri,
-                            contentDescription = "P2P Photo",
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(160.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(8.dp))
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                    } else if (msg.mediaType?.startsWith("video") == true) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(120.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(Color.Black)
-                                .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(8.dp)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.PlayCircle,
-                                contentDescription = "Play Video",
-                                tint = EmeraldGreen,
-                                modifier = Modifier.size(44.dp)
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(6.dp))
-                    }
+                    val ready = msg.mediaUri != null && msg.transferProgress >= 1f
+                    val fileName = msg.mediaName ?: UiText.get(currentLanguage, "media_file")
+                    val ext = fileName.substringAfterLast('.', "")
+                        .ifBlank { (msg.mediaType ?: "").substringAfter('/', "") }
+                    val info = "${formatBytes(msg.mediaSize)} • ${ext.uppercase()}"
+                    val isImage = msg.mediaType?.startsWith("image") == true
+                    val isVideo = msg.mediaType?.startsWith("video") == true
 
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color.Black)
+                            .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(8.dp))
+                    ) {
+                        if (isImage && msg.mediaUri != null) {
+                            AsyncImage(
+                                model = msg.mediaUri,
+                                contentDescription = "P2P Photo",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 120.dp, max = 360.dp)
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(if (isVideo) 150.dp else 90.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = if (isVideo) Icons.Default.PlayCircle else Icons.Default.Image,
+                                    contentDescription = "File",
+                                    tint = EmeraldGreen,
+                                    modifier = Modifier.size(44.dp)
+                                )
+                            }
+                        }
+
+                        // size + format, on top of the picture
+                        Text(
+                            text = info,
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(6.dp)
+                                .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(6.dp))
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+
+                        // Save button in the corner
+                        if (ready) {
+                            Row(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(6.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(Color.Black.copy(alpha = 0.7f))
+                                    .clickable { onSave(msg) }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Download,
+                                    contentDescription = "Save",
+                                    tint = EmeraldGreen,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = UiText.get(currentLanguage, "save"),
+                                    color = EmeraldGreen,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "${msg.mediaName ?: UiText.get(currentLanguage, "media_file")} (${formatBytes(msg.mediaSize)})",
+                        text = "$fileName (${formatBytes(msg.mediaSize)})",
                         color = Color.White,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold
                     )
-                    if (msg.mediaUri != null && msg.transferProgress >= 1f) {
-                        Text(
-                            text = UiText.get(currentLanguage, "save"),
-                            color = EmeraldGreen,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.clickable {
-                                pendingSaveUri = Uri.parse(msg.mediaUri)
-                                saveLauncher.launch(msg.mediaName ?: "Kavach_media")
-                            }.padding(vertical = 6.dp)
-                        )
-                    }
                 }
 
                 if (msg.text.isNotBlank()) {
