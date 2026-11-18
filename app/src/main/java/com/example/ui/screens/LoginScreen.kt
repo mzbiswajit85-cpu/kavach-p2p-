@@ -64,6 +64,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.AppStrings
+import com.example.model.UiText
 import com.example.model.DeviceLockResult
 import com.example.model.DeviceManager
 import com.example.model.IndianLanguage
@@ -109,12 +110,12 @@ fun LoginScreen(
 
     fun attemptPair() {
         if (username.isBlank() || password.isBlank()) {
-            errorMessage = "Both username and password are required for P2P pairing."
+            errorMessage = UiText.get(currentLanguage, "login_required")
             return
         }
 
         // Check 15-day single account rule on device IMEI
-        when (val result = deviceManager.checkAccountAccess(username)) {
+        when (val result = deviceManager.checkAccountAccess(username, password)) {
             is DeviceLockResult.Blocked -> {
                 blockedInfo = result
             }
@@ -269,7 +270,7 @@ fun LoginScreen(
                         )
                     }
                     Text(
-                        text = detectedImei,
+                        text = "••••${detectedImei.takeLast(4)}",
                         color = Color.White,
                         fontSize = 14.sp,
                         fontFamily = FontFamily.Monospace,
@@ -280,7 +281,7 @@ fun LoginScreen(
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = if (boundUser != null) {
-                            "Bound to: $boundUser • 15-day single device policy enforced"
+                            "${UiText.get(currentLanguage, "bound_to")}: $boundUser • ${UiText.get(currentLanguage, "policy_enforced")}"
                         } else {
                             AppStrings.get(currentLanguage, "lock_warning")
                         },
@@ -469,13 +470,13 @@ fun LoginScreen(
                         )
                         Spacer(modifier = Modifier.height(10.dp))
                         Text(
-                            text = "Device Hardware IMEI: $detectedImei",
+                            text = "${UiText.get(currentLanguage, "dev_id")}: ••••${detectedImei.takeLast(4)}",
                             fontSize = 11.sp,
                             color = TextMuted,
                             fontFamily = FontFamily.Monospace
                         )
                         Text(
-                            text = "Lock Expiry: ${blocked.expiryDateStr}",
+                            text = "${UiText.get(currentLanguage, "lock_expiry")}: ${blocked.expiryDateStr}",
                             fontSize = 11.sp,
                             color = NeonRed,
                             fontWeight = FontWeight.SemiBold
@@ -487,7 +488,7 @@ fun LoginScreen(
                         onClick = { blockedInfo = null },
                         colors = ButtonDefaults.buttonColors(containerColor = NeonRed)
                     ) {
-                        Text("OK")
+                        Text(UiText.get(currentLanguage, "ok"))
                     }
                 },
                 dismissButton = {
