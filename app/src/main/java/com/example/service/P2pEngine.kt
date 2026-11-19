@@ -43,6 +43,7 @@ import org.webrtc.CameraVideoCapturer
 import org.webrtc.DataChannel
 import org.webrtc.DefaultVideoDecoderFactory
 import org.webrtc.DefaultVideoEncoderFactory
+import org.webrtc.ExternalAudioProcessingFactory
 import org.webrtc.EglBase
 import org.webrtc.IceCandidate
 import org.webrtc.MediaConstraints
@@ -162,6 +163,10 @@ class P2pEngine(private val context: Context) {
 
     private var projectionData: Intent? = null
     private var screenCapturer: ScreenCapturerAndroid? = null
+    // screen sharing uses its OWN video source / track (marked as "screen"), the camera ones stay untouched
+    private var screenSource: VideoSource? = null
+    private var screenHelper: SurfaceTextureHelper? = null
+    private var screenTrack: VideoTrack? = null
     private var lastCameraMode: VideoMode? = null
 
     private val _detectionLogs = MutableStateFlow<List<DetectionLog>>(emptyList())
@@ -178,14 +183,45 @@ class P2pEngine(private val context: Context) {
     private val eglBase: EglBase by lazy { EglBase.create() }
     val eglBaseContext: EglBase.Context get() = eglBase.eglBaseContext
 
+    // ---- voice changer: one processor for OUR microphone, one for the voice we HEAR
+    private val outVoice = VoiceProcessor()
+    private val inVoice = VoiceProcessor()
+
+    private val _myVoice = MutableStateFlow(VoiceMode.NORMAL)
+    /** voice the other person hears from us */
+    val myVoice: StateFlow<VoiceMode> = _myVoice.asStateFlow()
+
+    private val _theirVoice = MutableStateFlow(VoiceMode.NORMAL)
+    /** how we hear the other person */
+    val theirVoice: StateFlow<VoiceMode> = _theirVoice.asStateFlow()
+
+    fun setMyVoice(mode: VoiceMode) {
+        outVoice.mode = mode
+        _myVoice.value = mode
+    }
+
+    fun setTheirVoice(mode: VoiceMode) {
+        inVoice.mode = mode
+        _theirVoice.value = mode
+    }
+
     private val factory: PeerConnectionFactory by lazy {
         PeerConnectionFactory.initialize(
             PeerConnectionFactory.InitializationOptions.builder(appCtx).createInitializationOptions()
         )
-        PeerConnectionFactory.builder()
+        val voiceFx: ExternalAudioProcessingFactory? = try {
+            ExternalAudioProcessingFactory().also {
+                it.setCapturePostProcessing(outVoice)   // microphone -> before sending
+                it.setRenderPreProcessing(inVoice)      // received voice -> before playing
+            }
+        } catch (_: Throwable) {
+            null   // if this WebRTC build has no such hook, calls still work, only the voice changer is off
+        }
+        val builder = PeerConnectionFactory.builder()
             .setVideoEncoderFactory(DefaultVideoEncoderFactory(eglBase.eglBaseContext, true, true))
             .setVideoDecoderFactory(DefaultVideoDecoderFactory(eglBase.eglBaseContext))
-            .createPeerConnectionFactory()
+        if (voiceFx != null) builder.setAudioProcessingFactory(voiceFx)
+        builder.createPeerConnectionFactory()
     }
 
     private val audioManager = appCtx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -682,9 +718,9 @@ class P2pEngine(private val context: Context) {
                 "SCREEN_SHARE" -> {
                     val on = json.optBoolean("on", false)
                     _remoteScreenSharing.value = on
-                    // While the other person shares his screen we stop SENDING our camera picture
-                    // (our own small preview stays). Saves data + battery on both phones.
-                    if (!_isScreenSharing.value) setCameraSending(!on)
+                    // While the other person shares his screen our camera is switched OFF completely
+                    // (not captured, not sent): the screen gets all the power. It comes back when he stops.
+                    if (!_isScreenSharing.value) setCameraPaused(on)
                 }
                 "DISCONNECT" -> connectionLost()
             }
@@ -960,6 +996,7 @@ class P2pEngine(private val context: Context) {
     }
 
     private fun stopLocalMedia() {
+        cameraPausedForShare = false
         if (screenCapturer != null || _isScreenSharing.value) stopScreenShare(false, false)
         val oldVideoTrack = _localVideoTrack.value
         _localVideoTrack.value = null          // UI detaches its renderer first
@@ -1091,6 +1128,25 @@ class P2pEngine(private val context: Context) {
         }
     }
 
+    @Volatile private var cameraPausedForShare = false
+
+    /** Camera OFF (paused = true) or back ON (false) because the OTHER phone shares its screen. */
+    private fun setCameraPaused(paused: Boolean) {
+        if (paused == cameraPausedForShare) return
+        cameraPausedForShare = paused
+        setCameraSending(!paused)
+        try {
+            val cap = capturer ?: return
+            if (paused) {
+                cap.stopCapture()
+            } else {
+                val mode = lastCameraMode
+                if (mode != null) cap.startCapture(mode.width, mode.height, mode.fps)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
     /** Starts / stops uploading our camera picture. Local preview is not affected. */
     private fun setCameraSending(on: Boolean) {
         try {
@@ -1124,14 +1180,19 @@ class P2pEngine(private val context: Context) {
 
     private fun beginScreenCapture() {
         val data = projectionData
-        val src = videoSource
-        val helper = surfaceHelper
-        if (data == null || src == null || helper == null || _callStatus.value != CallStatus.CONNECTED) {
+        val sender = videoSender
+        if (data == null || sender == null || _callStatus.value != CallStatus.CONNECTED) {
             ScreenShareService.stop(appCtx)
             return
         }
         try {
+            // 1) camera completely OFF while the screen is shared
             try { capturer?.stopCapture() } catch (_: Exception) {}
+
+            // 2) separate "screen" video source. isScreencast = true tells WebRTC this is a screen:
+            //    it keeps text sharp (no quality drop) and keeps sending even when the screen is still.
+            val helper = SurfaceTextureHelper.create("KavachScreen", eglBase.eglBaseContext)
+            val src = factory.createVideoSource(true)
             val dm = appCtx.resources.displayMetrics
             var w = dm.widthPixels
             var h = dm.heightPixels
@@ -1144,10 +1205,19 @@ class P2pEngine(private val context: Context) {
                 }
             })
             sc.initialize(helper, appCtx, src.capturerObserver)
-            sc.startCapture(w, h, 30)
+            sc.startCapture(w, h, SCREEN_SHARE_FPS)
+            val track = factory.createVideoTrack("kavach_screen", src)
+            track.setEnabled(true)
+
+            // 3) the picture that goes to the other phone is now the screen (no new negotiation needed)
+            sender.setTrack(track, false)
+
             screenCapturer = sc
+            screenSource = src
+            screenHelper = helper
+            screenTrack = track
             _isScreenSharing.value = true
-            applyRawBitrate(6_000_000)
+            applyRawBitrate(SCREEN_SHARE_BITRATE)
             sendControl("SCREEN_SHARE") {
                 put("on", true)
                 put("w", w)
@@ -1165,7 +1235,16 @@ class P2pEngine(private val context: Context) {
         if (sc != null) {
             try { sc.stopCapture() } catch (_: Exception) {}
             try { sc.dispose() } catch (_: Exception) {}
-            if (restoreCamera && _callStatus.value == CallStatus.CONNECTED) {
+
+            // give the sender its camera picture back (or nothing, if the call is ending)
+            val connected = _callStatus.value == CallStatus.CONNECTED
+            val camTrack = _localVideoTrack.value
+            try {
+                if (restoreCamera && connected && camTrack != null) videoSender?.setTrack(camTrack, false)
+                else videoSender?.setTrack(null, false)
+            } catch (_: Exception) {
+            }
+            if (restoreCamera && connected) {
                 try {
                     val cap = capturer
                     val mode = lastCameraMode
@@ -1177,6 +1256,14 @@ class P2pEngine(private val context: Context) {
                 }
             }
         }
+        // free the screen video pieces (the sender does not use them any more)
+        try { screenTrack?.dispose() } catch (_: Exception) {}
+        try { screenSource?.dispose() } catch (_: Exception) {}
+        try { screenHelper?.dispose() } catch (_: Exception) {}
+        screenTrack = null
+        screenSource = null
+        screenHelper = null
+
         projectionData = null
         ScreenShareService.onReady = null
         ScreenShareService.stop(appCtx)
@@ -1409,6 +1496,8 @@ class P2pEngine(private val context: Context) {
 
         // Screen sharing: longest side of the shared picture (pixels)
         private const val SCREEN_SHARE_MAX_SIDE = 1920
+        private const val SCREEN_SHARE_FPS = 30
+        private const val SCREEN_SHARE_BITRATE = 6_000_000
 
         // Highest camera mode the app will ever pick: 4K (3840 x 2160).
         // If a phone gets too hot / laggy at 4K, lower this to 1920L * 1080 (Full HD).
