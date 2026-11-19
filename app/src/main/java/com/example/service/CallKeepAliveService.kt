@@ -85,7 +85,7 @@ class CallKeepAliveService : Service() {
         )
         val notification: Notification = NotificationCompat.Builder(this, channelId)
             .setContentTitle("Kavach P2P")
-            .setContentText("Connected / সংযুক্ত")
+            .setContentText("Connected")
             .setSmallIcon(android.R.drawable.stat_sys_phone_call)
             .setOngoing(true)
             .setContentIntent(open)
