@@ -3,6 +3,11 @@ package com.example
 import android.Manifest
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
 import android.media.projection.MediaProjectionManager
 import android.os.Bundle
 import android.view.MotionEvent
@@ -15,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -24,6 +30,8 @@ import androidx.compose.ui.platform.LocalContext
 import com.example.model.DeviceManager
 import com.example.model.IndianLanguage
 import com.example.model.P2pConnectionStatus
+import com.example.service.CallKeepAliveService
+import com.example.service.EngineHolder
 import com.example.service.P2pEngine
 import com.example.ui.screens.LoginScreen
 import com.example.ui.screens.MainDashboardScreen
@@ -40,7 +48,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         deviceManager = DeviceManager(applicationContext)
-        p2pEngine = P2pEngine(applicationContext)
+        p2pEngine = EngineHolder.get(applicationContext)   // one engine for the whole process
 
         setContent {
             KavachTheme {
@@ -64,10 +72,18 @@ class MainActivity : ComponentActivity() {
         return super.dispatchTouchEvent(ev)
     }
 
-    override fun onDestroy() {
-        super.onDestroy()
-        p2pEngine.disconnectSession()
+    // Every time the app comes back to the screen, refresh the keep-alive notification
+    // (so it also covers microphone / camera permissions that were granted a moment ago).
+    override fun onStart() {
+        super.onStart()
+        val e = EngineHolder.peek()
+        if (e != null && e.connectionStatus.value != P2pConnectionStatus.UNPAIRED_LOCKED) {
+            CallKeepAliveService.start(this)
+        }
     }
+
+    // NOTE: the connection is NOT cut here any more. It is cut only by "Logout / Disconnect",
+    // by the "Disconnect" button of the notification, or by a detection alarm.
 }
 
 @Composable
@@ -75,7 +91,7 @@ fun KavachApp(
     deviceManager: DeviceManager,
     p2pEngine: P2pEngine
 ) {
-    var isLoggedIn by remember { mutableStateOf(false) }
+    var isLoggedIn by remember { mutableStateOf(p2pEngine.connectionStatus.value != P2pConnectionStatus.UNPAIRED_LOCKED) }
     var currentLanguage by remember { mutableStateOf(IndianLanguage.ENGLISH) }
 
     // Request permissions for Camera, Microphone, and Phone state
@@ -134,6 +150,41 @@ fun KavachApp(
                 delay(1200)
                 p2pEngine.disconnectSession()
                 isLoggedIn = false
+            }
+        }
+    }
+
+    // KEEP ALIVE: while paired, a foreground service keeps the app (and the connection) alive in
+    // the background. When the pairing ends (logout, disconnect button, alarm) it is stopped again.
+    val connStatus by p2pEngine.connectionStatus.collectAsState()
+    val callStatus by p2pEngine.callStatus.collectAsState()
+    LaunchedEffect(connStatus, callStatus) {
+        if (connStatus == P2pConnectionStatus.UNPAIRED_LOCKED) {
+            CallKeepAliveService.stop(context)
+            isLoggedIn = false
+        } else {
+            CallKeepAliveService.start(context)
+        }
+    }
+
+    // Ask ONCE to exclude the app from battery optimisation (Android shows its own Allow / Deny box).
+    LaunchedEffect(isLoggedIn) {
+        if (isLoggedIn && Build.VERSION.SDK_INT >= 23) {
+            val prefs = context.getSharedPreferences("kavach_prefs", Context.MODE_PRIVATE)
+            val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+            if (!pm.isIgnoringBatteryOptimizations(context.packageName) &&
+                !prefs.getBoolean("asked_battery", false)
+            ) {
+                prefs.edit().putBoolean("asked_battery", true).apply()
+                try {
+                    context.startActivity(
+                        Intent(
+                            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                            Uri.parse("package:" + context.packageName)
+                        )
+                    )
+                } catch (_: Exception) {
+                }
             }
         }
     }
