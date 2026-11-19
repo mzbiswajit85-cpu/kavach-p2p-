@@ -48,6 +48,9 @@ import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.VideocamOff
 import androidx.compose.material.icons.filled.VoiceChat
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import com.example.service.VoiceMode
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -143,6 +146,8 @@ fun CallingScreen(
     val recordings by p2pEngine.callRecorder.recordings.collectAsState()
     val playingId by p2pEngine.callRecorder.playingId.collectAsState()
     val isScreenSharing by p2pEngine.isScreenSharing.collectAsState()
+    val myVoice by p2pEngine.myVoice.collectAsState()
+    val theirVoice by p2pEngine.theirVoice.collectAsState()
     val remoteSharing by p2pEngine.remoteScreenSharing.collectAsState()
 
     val isPaired = connectionStatus == P2pConnectionStatus.PAIRED_UNLOCKED
@@ -176,6 +181,10 @@ fun CallingScreen(
                         onSwitchCamera = { p2pEngine.toggleCameraDirection() },
                         onToggleVideo = { p2pEngine.toggleVideoEnabled() },
                         onToggleScreenShare = { p2pEngine.requestScreenShare() },
+                        myVoice = myVoice,
+                        theirVoice = theirVoice,
+                        onSetMyVoice = { p2pEngine.setMyVoice(it) },
+                        onSetTheirVoice = { p2pEngine.setTheirVoice(it) },
                         onEndCall = { p2pEngine.endCall() },
                         currentLanguage = currentLanguage
                     )
@@ -189,6 +198,10 @@ fun CallingScreen(
                         onToggleLoudspeaker = { p2pEngine.toggleLoudspeaker() },
                         onToggleMic = { p2pEngine.toggleMicMute() },
                         onToggleRecord = { p2pEngine.toggleCallRecording() },
+                        myVoice = myVoice,
+                        theirVoice = theirVoice,
+                        onSetMyVoice = { p2pEngine.setMyVoice(it) },
+                        onSetTheirVoice = { p2pEngine.setTheirVoice(it) },
                         onEndCall = { p2pEngine.endCall() },
                         currentLanguage = currentLanguage
                     )
@@ -697,6 +710,10 @@ private fun ActiveAudioCallView(
     onToggleLoudspeaker: () -> Unit,
     onToggleMic: () -> Unit,
     onToggleRecord: () -> Unit,
+    myVoice: VoiceMode,
+    theirVoice: VoiceMode,
+    onSetMyVoice: (VoiceMode) -> Unit,
+    onSetTheirVoice: (VoiceMode) -> Unit,
     onEndCall: () -> Unit,
     currentLanguage: IndianLanguage
 ) {
@@ -869,6 +886,27 @@ private fun ActiveAudioCallView(
                         fontSize = 11.sp
                     )
                 }
+
+                // Voice changer
+                var voiceMenuOpen by remember { mutableStateOf(false) }
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    VoiceChangerButton(
+                        myVoice = myVoice,
+                        theirVoice = theirVoice,
+                        expanded = voiceMenuOpen,
+                        onExpandedChange = { voiceMenuOpen = it },
+                        onSetMyVoice = onSetMyVoice,
+                        onSetTheirVoice = onSetTheirVoice,
+                        idleColor = DarkSurfaceElevated,
+                        size = 56.dp
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "Voice",
+                        color = TextSecondary,
+                        fontSize = 11.sp
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(28.dp))
@@ -926,6 +964,10 @@ private fun ActiveVideoCallView(
     onSwitchCamera: () -> Unit,
     onToggleVideo: () -> Unit,
     onToggleScreenShare: () -> Unit,
+    myVoice: VoiceMode,
+    theirVoice: VoiceMode,
+    onSetMyVoice: (VoiceMode) -> Unit,
+    onSetTheirVoice: (VoiceMode) -> Unit,
     onEndCall: () -> Unit,
     currentLanguage: IndianLanguage
 ) {
@@ -955,8 +997,9 @@ private fun ActiveVideoCallView(
     var interactionTick by remember { mutableIntStateOf(0) }
     var pipPos by remember { mutableStateOf<Offset?>(null) }
 
-    LaunchedEffect(controlsVisible, interactionTick) {
-        if (controlsVisible) {
+    var voiceMenuOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(controlsVisible, interactionTick, voiceMenuOpen) {
+        if (controlsVisible && !voiceMenuOpen) {
             delay(4000)
             controlsVisible = false
         }
@@ -964,19 +1007,22 @@ private fun ActiveVideoCallView(
 
     // While WE share our screen: nothing extra is drawn (no text, no tile, no overlay) and our own
     // screen is not shown back to us. Buttons appear only when the screen is tapped.
-    // While the OTHER person shares: big = his screen (fitted, nothing cut off), small = our own camera.
+    // While the OTHER person shares: big = his screen only (fitted, nothing cut off). Our camera is
+    // switched off meanwhile, so there is no small picture either.
     val mainTrack = when {
         isScreenSharing -> null
+        remoteSharing -> remoteVideo
         swapped -> localVideo
         else -> remoteVideo
     }
     val pipTrack = when {
         isScreenSharing -> null   // the other person's camera is not sent while we share
+        remoteSharing -> null     // our camera is off while the other person shares
         swapped -> remoteVideo
         else -> localVideo
     }
-    val mainFit = remoteSharing && !swapped && !isScreenSharing
-    val pipFit = remoteSharing && swapped && !isScreenSharing
+    val mainFit = remoteSharing && !isScreenSharing
+    val pipFit = false
     val localMirror = isCameraFront
 
     BoxWithConstraints(
@@ -1150,6 +1196,17 @@ private fun ActiveVideoCallView(
                         ) { onToggleScreenShare(); interactionTick++ }
                     }
 
+                    VoiceChangerButton(
+                        myVoice = myVoice,
+                        theirVoice = theirVoice,
+                        expanded = voiceMenuOpen,
+                        onExpandedChange = { voiceMenuOpen = it; interactionTick++ },
+                        onSetMyVoice = onSetMyVoice,
+                        onSetTheirVoice = onSetTheirVoice,
+                        idleColor = Color(0xFF222230),
+                        size = 48.dp
+                    )
+
                     VideoCallButton(
                         icon = Icons.Default.CallEnd,
                         description = "End Call",
@@ -1158,6 +1215,66 @@ private fun ActiveVideoCallView(
                         size = 56.dp
                     ) { onEndCall() }
                 }
+            }
+        }
+    }
+}
+
+/**
+ * Voice changer button (sits in the same row as mic / speaker / record).
+ * Tap -> menu: "my voice" (what the other person hears) and "their voice" (what I hear).
+ */
+@Composable
+private fun VoiceChangerButton(
+    myVoice: VoiceMode,
+    theirVoice: VoiceMode,
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
+    onSetMyVoice: (VoiceMode) -> Unit,
+    onSetTheirVoice: (VoiceMode) -> Unit,
+    idleColor: Color,
+    size: androidx.compose.ui.unit.Dp
+) {
+    val active = myVoice != VoiceMode.NORMAL || theirVoice != VoiceMode.NORMAL
+    Box {
+        IconButton(
+            onClick = { onExpandedChange(true) },
+            colors = IconButtonDefaults.iconButtonColors(
+                containerColor = if (active) EmeraldGreen else idleColor
+            ),
+            modifier = Modifier
+                .size(size)
+                .testTag("voice_changer_btn")
+        ) {
+            Icon(
+                imageVector = Icons.Default.VoiceChat,
+                contentDescription = "Voice changer",
+                tint = if (active) Color.Black else Color.White,
+                modifier = Modifier.size(if (size > 50.dp) 28.dp else 24.dp)
+            )
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { onExpandedChange(false) }) {
+            DropdownMenuItem(
+                text = { Text("My voice (what they hear)", fontWeight = FontWeight.Bold, fontSize = 12.sp) },
+                onClick = {},
+                enabled = false
+            )
+            VoiceMode.values().forEach { m ->
+                DropdownMenuItem(
+                    text = { Text((if (m == myVoice) "✓ " else "    ") + m.label) },
+                    onClick = { onSetMyVoice(m); onExpandedChange(false) }
+                )
+            }
+            DropdownMenuItem(
+                text = { Text("Their voice (what I hear)", fontWeight = FontWeight.Bold, fontSize = 12.sp) },
+                onClick = {},
+                enabled = false
+            )
+            VoiceMode.values().forEach { m ->
+                DropdownMenuItem(
+                    text = { Text((if (m == theirVoice) "✓ " else "    ") + m.label) },
+                    onClick = { onSetTheirVoice(m); onExpandedChange(false) }
+                )
             }
         }
     }
