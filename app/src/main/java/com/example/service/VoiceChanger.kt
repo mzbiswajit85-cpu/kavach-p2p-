@@ -80,30 +80,41 @@ class PitchShifter(sampleRate: Int) {
  * Plugs into WebRTC's audio chain. One instance is used for OUR microphone (what we send),
  * another for the voice that arrives from the other phone (what we hear).
  * WebRTC hands us short 10 ms pieces of sound; we change them in place.
+ * WebRTC may hand the sound split into frequency bands (numBands > 1). The voice lives in the
+ * lowest band, so in that case we change band 0 only.
  */
 class VoiceProcessor : ExternalAudioProcessingFactory.AudioProcessing {
     @Volatile var mode: VoiceMode = VoiceMode.NORMAL
 
     private var rate = 48000
     private var channels = 1
-    private var shifters = Array(1) { PitchShifter(48000) }
+    private var bandRate = 0
+    private var shifters: Array<PitchShifter> = emptyArray()
     private var ratios = FloatArray(960)
     private var tremorPhase = 0f
 
     override fun initialize(sampleRateHz: Int, numChannels: Int) {
         rate = sampleRateHz.coerceAtLeast(8000)
         channels = numChannels.coerceIn(1, 2)
-        shifters = Array(channels) { PitchShifter(rate) }
+        bandRate = 0
     }
 
     override fun reset(newRate: Int) {
-        initialize(newRate, channels)
+        rate = newRate.coerceAtLeast(8000)
+        bandRate = 0
+    }
+
+    private fun ensureShifters(effectiveRate: Int) {
+        if (bandRate != effectiveRate || shifters.size != channels) {
+            bandRate = effectiveRate
+            shifters = Array(channels) { PitchShifter(effectiveRate) }
+        }
     }
 
     /** One pitch ratio per sample (a little wobble for the old voices). */
-    private fun fillRatios(n: Int, m: VoiceMode) {
+    private fun fillRatios(n: Int, m: VoiceMode, effectiveRate: Int) {
         if (ratios.size < n) ratios = FloatArray(n)
-        val step = (2.0 * PI * m.tremorHz / rate).toFloat()
+        val step = (2.0 * PI * m.tremorHz / effectiveRate).toFloat()
         val twoPi = (2.0 * PI).toFloat()
         for (i in 0 until n) {
             ratios[i] = if (m.tremorDepth > 0f) m.ratio * (1f + m.tremorDepth * sin(tremorPhase)) else m.ratio
@@ -114,27 +125,42 @@ class VoiceProcessor : ExternalAudioProcessingFactory.AudioProcessing {
 
     override fun process(numBands: Int, numFrames: Int, buffer: ByteBuffer) {
         val m = mode
-        if (m == VoiceMode.NORMAL || numBands != 1 || numFrames <= 0) return
+        if (m == VoiceMode.NORMAL || numBands <= 0 || numFrames <= 0) return
         try {
-            val bytesPerSample = buffer.capacity() / (numFrames * channels)
+            val bytesPerSample = buffer.capacity() / (numBands * numFrames * channels)
+            if (bytesPerSample != 2 && bytesPerSample != 4) return   // unknown format: leave untouched
+            val effRate = rate / numBands
+            ensureShifters(effRate)
+            fillRatios(numFrames, m, effRate)
             val bb = buffer.order(ByteOrder.nativeOrder())
-            fillRatios(numFrames, m)
-            when (bytesPerSample) {
-                4 -> for (ch in 0 until channels) {          // float samples, one block per channel
-                    val base = ch * numFrames * 4
+            if (bytesPerSample == 4) {
+                // float samples: one block per channel, band 0 is the first part of each block
+                for (ch in 0 until channels) {
+                    val base = ch * numBands * numFrames * 4
                     for (i in 0 until numFrames) {
                         val idx = base + i * 4
                         bb.putFloat(idx, shifters[ch].process(bb.getFloat(idx), ratios[i]))
                     }
                 }
-                2 -> for (i in 0 until numFrames) {          // 16-bit samples, channels interleaved
+            } else if (numBands == 1) {
+                // 16-bit samples, channels interleaved
+                for (i in 0 until numFrames) {
                     for (ch in 0 until channels) {
                         val idx = (i * channels + ch) * 2
                         val y = shifters[ch].process(bb.getShort(idx).toFloat(), ratios[i])
                         bb.putShort(idx, y.coerceIn(-32768f, 32767f).toInt().toShort())
                     }
                 }
-                else -> { /* unknown format: leave the sound untouched */ }
+            } else {
+                // 16-bit samples split in bands: band 0 of each channel block
+                for (ch in 0 until channels) {
+                    val base = ch * numBands * numFrames * 2
+                    for (i in 0 until numFrames) {
+                        val idx = base + i * 2
+                        val y = shifters[ch].process(bb.getShort(idx).toFloat(), ratios[i])
+                        bb.putShort(idx, y.coerceIn(-32768f, 32767f).toInt().toShort())
+                    }
+                }
             }
         } catch (_: Throwable) {
         }
