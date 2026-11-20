@@ -66,6 +66,8 @@ class CallKeepAliveService : Service() {
 
     private fun startInForeground() {
         val channelId = "kavach_connection"
+        val bn = getSharedPreferences("kavach_prefs", Context.MODE_PRIVATE)
+            .getString("lang_code", "en") == "bn"
         if (Build.VERSION.SDK_INT >= 26) {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             nm.createNotificationChannel(
@@ -85,11 +87,11 @@ class CallKeepAliveService : Service() {
         )
         val notification: Notification = NotificationCompat.Builder(this, channelId)
             .setContentTitle("Kavach P2P")
-            .setContentText("Connected")
+            .setContentText(if (bn) "সংযুক্ত" else "Connected")
             .setSmallIcon(android.R.drawable.stat_sys_phone_call)
             .setOngoing(true)
             .setContentIntent(open)
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Disconnect", disconnect)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, if (bn) "বিচ্ছিন্ন করুন" else "Disconnect", disconnect)
             .build()
 
         when {
