@@ -1,5 +1,6 @@
 package com.example.service
 
+import com.example.model.IndianLanguage
 import org.webrtc.ExternalAudioProcessingFactory
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -32,6 +33,43 @@ enum class VoiceMode(
     WOMAN("Woman", 1.38f),
     OLD_MAN("Old man", 0.85f, 5.5f, 0.035f),
     OLD_WOMAN("Old woman", 1.25f, 5.5f, 0.035f)
+}
+
+/**
+ * Texts of the voice changer. English by default; Bengali when the app language is Bengali.
+ * (Other languages show English.)
+ */
+object VoiceText {
+    private val bn = mapOf(
+        VoiceMode.NORMAL to "সাধারণ",
+        VoiceMode.DEEP to "ভারী কণ্ঠ",
+        VoiceMode.THIN to "চিকন কণ্ঠ",
+        VoiceMode.MAN_TO_WOMAN to "পুরুষ থেকে নারী",
+        VoiceMode.WOMAN_TO_MAN to "নারী থেকে পুরুষ",
+        VoiceMode.MALE to "পুরুষ",
+        VoiceMode.FEMALE to "নারী",
+        VoiceMode.BOY to "ছেলে",
+        VoiceMode.GIRL to "মেয়ে",
+        VoiceMode.MAN to "পুরুষ (বয়স্ক)",
+        VoiceMode.WOMAN to "মহিলা",
+        VoiceMode.OLD_MAN to "বৃদ্ধ পুরুষ",
+        VoiceMode.OLD_WOMAN to "বৃদ্ধা মহিলা"
+    )
+
+    fun label(mode: VoiceMode, lang: IndianLanguage): String =
+        if (lang == IndianLanguage.BENGALI) bn[mode] ?: mode.label else mode.label
+
+    fun myVoiceTitle(lang: IndianLanguage) =
+        if (lang == IndianLanguage.BENGALI) "আমার কণ্ঠ (ওরা যা শোনে)" else "My voice (what they hear)"
+
+    fun theirVoiceTitle(lang: IndianLanguage) =
+        if (lang == IndianLanguage.BENGALI) "ওদের কণ্ঠ (আমি যা শুনি)" else "Their voice (what I hear)"
+
+    fun button(lang: IndianLanguage) =
+        if (lang == IndianLanguage.BENGALI) "কণ্ঠ" else "Voice"
+
+    fun description(lang: IndianLanguage) =
+        if (lang == IndianLanguage.BENGALI) "ভয়েস চেঞ্জার" else "Voice changer"
 }
 
 /**
