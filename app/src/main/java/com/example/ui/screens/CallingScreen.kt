@@ -51,6 +51,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import com.example.service.VoiceMode
+import com.example.service.VoiceText
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -891,6 +892,7 @@ private fun ActiveAudioCallView(
                 var voiceMenuOpen by remember { mutableStateOf(false) }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     VoiceChangerButton(
+                        lang = currentLanguage,
                         myVoice = myVoice,
                         theirVoice = theirVoice,
                         expanded = voiceMenuOpen,
@@ -902,7 +904,7 @@ private fun ActiveAudioCallView(
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "Voice",
+                        text = VoiceText.button(currentLanguage),
                         color = TextSecondary,
                         fontSize = 11.sp
                     )
@@ -1197,6 +1199,7 @@ private fun ActiveVideoCallView(
                     }
 
                     VoiceChangerButton(
+                        lang = currentLanguage,
                         myVoice = myVoice,
                         theirVoice = theirVoice,
                         expanded = voiceMenuOpen,
@@ -1226,6 +1229,7 @@ private fun ActiveVideoCallView(
  */
 @Composable
 private fun VoiceChangerButton(
+    lang: IndianLanguage,
     myVoice: VoiceMode,
     theirVoice: VoiceMode,
     expanded: Boolean,
@@ -1248,31 +1252,31 @@ private fun VoiceChangerButton(
         ) {
             Icon(
                 imageVector = Icons.Default.VoiceChat,
-                contentDescription = "Voice changer",
+                contentDescription = VoiceText.description(lang),
                 tint = if (active) Color.Black else Color.White,
                 modifier = Modifier.size(if (size > 50.dp) 28.dp else 24.dp)
             )
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { onExpandedChange(false) }) {
             DropdownMenuItem(
-                text = { Text("My voice (what they hear)", fontWeight = FontWeight.Bold, fontSize = 12.sp) },
+                text = { Text(VoiceText.myVoiceTitle(lang), fontWeight = FontWeight.Bold, fontSize = 12.sp) },
                 onClick = {},
                 enabled = false
             )
             VoiceMode.values().forEach { m ->
                 DropdownMenuItem(
-                    text = { Text((if (m == myVoice) "✓ " else "    ") + m.label) },
+                    text = { Text((if (m == myVoice) "✓ " else "    ") + VoiceText.label(m, lang)) },
                     onClick = { onSetMyVoice(m); onExpandedChange(false) }
                 )
             }
             DropdownMenuItem(
-                text = { Text("Their voice (what I hear)", fontWeight = FontWeight.Bold, fontSize = 12.sp) },
+                text = { Text(VoiceText.theirVoiceTitle(lang), fontWeight = FontWeight.Bold, fontSize = 12.sp) },
                 onClick = {},
                 enabled = false
             )
             VoiceMode.values().forEach { m ->
                 DropdownMenuItem(
-                    text = { Text((if (m == theirVoice) "✓ " else "    ") + m.label) },
+                    text = { Text((if (m == theirVoice) "✓ " else "    ") + VoiceText.label(m, lang)) },
                     onClick = { onSetTheirVoice(m); onExpandedChange(false) }
                 )
             }
