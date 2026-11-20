@@ -158,7 +158,10 @@ fun KavachApp(
     // the background. When the pairing ends (logout, disconnect button, alarm) it is stopped again.
     val connStatus by p2pEngine.connectionStatus.collectAsState()
     val callStatus by p2pEngine.callStatus.collectAsState()
-    LaunchedEffect(connStatus, callStatus) {
+    LaunchedEffect(connStatus, callStatus, currentLanguage) {
+        // the notification text follows the app language
+        context.getSharedPreferences("kavach_prefs", Context.MODE_PRIVATE)
+            .edit().putString("lang_code", currentLanguage.code).apply()
         if (connStatus == P2pConnectionStatus.UNPAIRED_LOCKED) {
             CallKeepAliveService.stop(context)
             isLoggedIn = false
