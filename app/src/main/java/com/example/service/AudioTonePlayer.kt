@@ -1,8 +1,16 @@
 package com.example.service
 
+import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioTrack
+import android.media.MediaPlayer
+import android.media.RingtoneManager
+import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -11,9 +19,67 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.sin
 
-class AudioTonePlayer {
+class AudioTonePlayer(private val ctx: Context? = null) {
     private val scope = CoroutineScope(Dispatchers.Default)
     private var ringingJob: Job? = null
+    private var ringtonePlayer: MediaPlayer? = null
+    private var vibrator: Vibrator? = null
+
+    /**
+     * INCOMING call: plays the phone's normal ringtone on the RING volume (same loudness as a
+     * normal phone call) + vibration. Follows the phone's Silent / Vibrate / Normal switch.
+     * If the ringtone cannot be played, the old synthesized tone is used as a fallback.
+     */
+    fun startIncomingRingtone() {
+        stopRinging()
+        val c = ctx
+        if (c == null) {
+            startRinging()
+            return
+        }
+        val am = c.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val mode = am.ringerMode
+        if (mode == AudioManager.RINGER_MODE_NORMAL) {
+            try {
+                val uri = RingtoneManager.getActualDefaultRingtoneUri(c, RingtoneManager.TYPE_RINGTONE)
+                    ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+                val mp = MediaPlayer()
+                mp.setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                )
+                mp.setDataSource(c, uri)
+                mp.isLooping = true
+                mp.prepare()
+                mp.start()
+                ringtonePlayer = mp
+            } catch (_: Exception) {
+                startRinging()
+            }
+        }
+        if (mode != AudioManager.RINGER_MODE_SILENT) startVibration(c)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun startVibration(c: Context) {
+        try {
+            val v: Vibrator = if (Build.VERSION.SDK_INT >= 31) {
+                (c.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
+            } else {
+                c.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+            }
+            val pattern = longArrayOf(0, 900, 900)
+            if (Build.VERSION.SDK_INT >= 26) {
+                v.vibrate(VibrationEffect.createWaveform(pattern, 0))
+            } else {
+                v.vibrate(pattern, 0)
+            }
+            vibrator = v
+        } catch (_: Exception) {
+        }
+    }
 
     /**
      * Plays a synthesized dual-tone frequency pulse (standard ringing tone 440Hz + 480Hz).
@@ -80,6 +146,20 @@ class AudioTonePlayer {
     fun stopRinging() {
         ringingJob?.cancel()
         ringingJob = null
+        try {
+            ringtonePlayer?.stop()
+        } catch (_: Exception) {
+        }
+        try {
+            ringtonePlayer?.release()
+        } catch (_: Exception) {
+        }
+        ringtonePlayer = null
+        try {
+            vibrator?.cancel()
+        } catch (_: Exception) {
+        }
+        vibrator = null
     }
 
     /**
