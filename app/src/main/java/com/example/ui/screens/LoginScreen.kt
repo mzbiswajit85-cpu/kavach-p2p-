@@ -87,6 +87,8 @@ fun LoginScreen(
     var password by remember { mutableStateOf("") }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var blockedInfo by remember { mutableStateOf<DeviceLockResult.Blocked?>(null) }
+    // pop-up: "Wrong password" / "Wrong username" (title, message)
+    var wrongPopup by remember { mutableStateOf<Pair<String, String>?>(null) }
     var showLanguageMenu by remember { mutableStateOf(false) }
 
     val detectedImei = remember { deviceManager.getDeviceImei() }
@@ -117,7 +119,24 @@ fun LoginScreen(
         // Check 15-day single account rule on device IMEI
         when (val result = deviceManager.checkAccountAccess(username, password)) {
             is DeviceLockResult.Blocked -> {
-                blockedInfo = result
+                // This phone already paired with another username / password: say which one is wrong.
+                val bn = currentLanguage == com.example.model.IndianLanguage.BENGALI
+                val (title, msg) = when {
+                    result.usernameOk && !result.passwordOk -> if (bn)
+                        "ভুল পাসওয়ার্ড" to "ইউজারনেম ঠিক আছে, কিন্তু পাসওয়ার্ড ভুল। প্রথমবার যে পাসওয়ার্ড দিয়ে পেয়ারিং হয়েছিল ঠিক সেটাই লিখুন।"
+                    else
+                        "Wrong password" to "The username is correct but the password is wrong. Type the password used for the first pairing."
+                    !result.usernameOk && result.passwordOk -> if (bn)
+                        "ভুল ইউজারনেম" to "পাসওয়ার্ড ঠিক আছে, কিন্তু ইউজারনেম ভুল। প্রথমবার যে ইউজারনেম দিয়ে পেয়ারিং হয়েছিল ঠিক সেটাই লিখুন।"
+                    else
+                        "Wrong username" to "The password is correct but the username is wrong. Type the username used for the first pairing."
+                    else -> if (bn)
+                        "ইউজারনেম ও পাসওয়ার্ড ভুল" to "দুটোই আগের সাথে মেলেনি। প্রথমবার যেটা দিয়ে পেয়ারিং হয়েছিল ঠিক সেটাই লিখুন।"
+                    else
+                        "Wrong username and password" to "Neither matches the first pairing. Type exactly the same ones."
+                }
+                errorMessage = title
+                wrongPopup = title to msg
             }
             is DeviceLockResult.Allowed -> {
                 onLoginSuccess(username.trim(), password.trim())
@@ -435,6 +454,22 @@ fun LoginScreen(
         }
 
         // 15-Day Blocked Alert Dialog
+        wrongPopup?.let { (t, m) ->
+            AlertDialog(
+                onDismissRequest = { wrongPopup = null },
+                title = { Text(text = t, color = NeonRed, fontWeight = FontWeight.Bold) },
+                text = { Text(text = m, fontSize = 14.sp, lineHeight = 20.sp) },
+                confirmButton = {
+                    Button(
+                        onClick = { wrongPopup = null },
+                        colors = ButtonDefaults.buttonColors(containerColor = NeonRed)
+                    ) {
+                        Text(UiText.get(currentLanguage, "ok"))
+                    }
+                }
+            )
+        }
+
         if (blockedInfo != null) {
             val blocked = blockedInfo!!
             AlertDialog(
