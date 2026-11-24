@@ -86,6 +86,8 @@ fun LoginScreen(
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    // only the phone's own keyboard may be used to type the username / password
+    val kbOk = com.example.service.rememberSystemKeyboardOk()
     var blockedInfo by remember { mutableStateOf<DeviceLockResult.Blocked?>(null) }
     // pop-up: "Wrong password" / "Wrong username" (title, message)
     var wrongPopup by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -111,6 +113,7 @@ fun LoginScreen(
     )
 
     fun attemptPair() {
+        if (!kbOk) return
         if (username.isBlank() || password.isBlank()) {
             errorMessage = UiText.get(currentLanguage, "login_required")
             return
@@ -120,21 +123,13 @@ fun LoginScreen(
         when (val result = deviceManager.checkAccountAccess(username, password)) {
             is DeviceLockResult.Blocked -> {
                 // This phone already paired with another username / password: say which one is wrong.
-                val bn = currentLanguage == com.example.model.IndianLanguage.BENGALI
-                val (title, msg) = when {
-                    result.usernameOk && !result.passwordOk -> if (bn)
-                        "ভুল পাসওয়ার্ড" to "ইউজারনেম ঠিক আছে, কিন্তু পাসওয়ার্ড ভুল। প্রথমবার যে পাসওয়ার্ড দিয়ে পেয়ারিং হয়েছিল ঠিক সেটাই লিখুন।"
-                    else
-                        "Wrong password" to "The username is correct but the password is wrong. Type the password used for the first pairing."
-                    !result.usernameOk && result.passwordOk -> if (bn)
-                        "ভুল ইউজারনেম" to "পাসওয়ার্ড ঠিক আছে, কিন্তু ইউজারনেম ভুল। প্রথমবার যে ইউজারনেম দিয়ে পেয়ারিং হয়েছিল ঠিক সেটাই লিখুন।"
-                    else
-                        "Wrong username" to "The password is correct but the username is wrong. Type the username used for the first pairing."
-                    else -> if (bn)
-                        "ইউজারনেম ও পাসওয়ার্ড ভুল" to "দুটোই আগের সাথে মেলেনি। প্রথমবার যেটা দিয়ে পেয়ারিং হয়েছিল ঠিক সেটাই লিখুন।"
-                    else
-                        "Wrong username and password" to "Neither matches the first pairing. Type exactly the same ones."
+                val (kTitle, kMsg) = when {
+                    result.usernameOk && !result.passwordOk -> "wrong_password" to "wrong_password_msg"
+                    !result.usernameOk && result.passwordOk -> "wrong_username" to "wrong_username_msg"
+                    else -> "wrong_both" to "wrong_both_msg"
                 }
+                val title = UiText.get(currentLanguage, kTitle)
+                val msg = UiText.get(currentLanguage, kMsg)
                 errorMessage = title
                 wrongPopup = title to msg
             }
@@ -325,7 +320,10 @@ fun LoginScreen(
                     .padding(bottom = 8.dp)
             )
 
+            if (!kbOk) com.example.service.KeyboardBlockedNotice(currentLanguage)
+
             OutlinedTextField(
+                enabled = kbOk,
                 value = username,
                 onValueChange = {
                     username = it
@@ -351,6 +349,7 @@ fun LoginScreen(
             Spacer(modifier = Modifier.height(16.dp))
 
             OutlinedTextField(
+                enabled = kbOk,
                 value = password,
                 onValueChange = {
                     password = it
@@ -397,6 +396,7 @@ fun LoginScreen(
             // Primary Pairing Button
             Button(
                 onClick = { attemptPair() },
+                enabled = kbOk,
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = NeonRed,
