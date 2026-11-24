@@ -32,7 +32,9 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -88,7 +90,7 @@ class P2pEngine(private val context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val fileIo = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
 
-    val audioTonePlayer = AudioTonePlayer()
+    val audioTonePlayer = AudioTonePlayer(appCtx)
     val callRecorder = CallRecorder(context)
     val sensorsManager = SensorsManager(context)
 
@@ -144,6 +146,9 @@ class P2pEngine(private val context: Context) {
 
     private val _activeTransferProgress = MutableStateFlow<Float?>(null)
     val activeTransferProgress: StateFlow<Float?> = _activeTransferProgress.asStateFlow()
+
+    /** receiver tells us "I got the whole file" -> only then the sender shows "Sent" */
+    private val fileAcks = MutableSharedFlow<String>(extraBufferCapacity = 16)
 
     private val _activeTransferStatus = MutableStateFlow<String?>(null)
     val activeTransferStatus: StateFlow<String?> = _activeTransferStatus.asStateFlow()
@@ -257,6 +262,10 @@ class P2pEngine(private val context: Context) {
     init {
         detectCarrierNetwork()
         observeSensorEvents()
+        // While an incoming call is ringing, a deliberate power-button press only SILENCES the
+        // ringtone (like a normal phone). It must not fire the emergency "power button" detection.
+        sensorsManager.isIncomingRinging = { _callStatus.value == CallStatus.RINGING_INCOMING }
+        sensorsManager.onSilenceRingtone = { onMain { audioTonePlayer.stopRinging() } }
     }
 
     private fun onMain(block: () -> Unit) {
@@ -295,6 +304,9 @@ class P2pEngine(private val context: Context) {
     }
 
     private fun handleDetectionTrigger(log: DetectionLog) {
+        // Nothing to cut while we are still waiting for the other phone (e.g. the screen was
+        // locked with the power button while waiting): no alarm, no disconnect.
+        if (_connectionStatus.value != P2pConnectionStatus.PAIRED_UNLOCKED) return
         val triggerName = when (log.type) {
             DetectionTriggerType.MOBILE_DROP -> "Mobile Drop Impact Detected!"
             DetectionTriggerType.ANGRY_TONE -> "Angry / Agitated Tone Spike Detected!"
@@ -753,7 +765,7 @@ class P2pEngine(private val context: Context) {
             CallStatus.IDLE -> {
                 _callType.value = type
                 _callStatus.value = CallStatus.RINGING_INCOMING
-                audioTonePlayer.startRinging()
+                audioTonePlayer.startIncomingRingtone()
             }
             CallStatus.RINGING_OUTGOING -> {
                 // Both pressed "call" at the same moment: the smaller device id keeps being the caller.
@@ -761,6 +773,7 @@ class P2pEngine(private val context: Context) {
                     ringTimeoutJob?.cancel()
                     _callType.value = type
                     _callStatus.value = CallStatus.RINGING_INCOMING
+                    audioTonePlayer.startIncomingRingtone()
                 }
             }
             else -> sendControl("CALL_REJECT") // busy
@@ -1355,16 +1368,23 @@ class P2pEngine(private val context: Context) {
                             throw IOException("send failed")
                         }
                         sent += read
-                        val pct = (sent * 100 / total).toInt()
+                        // real progress = what already left the phone (not just what was queued)
+                        val onTheWay = try { ch.bufferedAmount() } catch (_: Exception) { 0L }
+                        val delivered = (sent - onTheWay).coerceAtLeast(0L)
+                        val pct = (delivered * 100 / total).toInt()
                         if (pct != lastPct) {
                             lastPct = pct
-                            val p = (sent.toFloat() / total).coerceIn(0f, 1f)
+                            val p = (delivered.toFloat() / total).coerceIn(0f, 1f)
                             _activeTransferProgress.value = p
                             updateMessage(msgId) { it.copy(transferProgress = p) }
                         }
                     }
                 }
                 sendControl("FILE_END") { put("id", msgId) }
+                // everything is queued; now wait until the other phone confirms it has the whole file
+                updateMessage(msgId) { it.copy(text = "Sending: $fileName (${formatBytes(total)})") }
+                _activeTransferStatus.value = "Finishing: $fileName"
+                withTimeoutOrNull(ACK_TIMEOUT_MS) { fileAcks.first { it == msgId } }
                 updateMessage(msgId) { it.copy(transferProgress = 1f, text = "Sent: $fileName (${formatBytes(total)})") }
                 _activeTransferStatus.value = "Transfer complete: $fileName"
                 audioTonePlayer.playTone(950.0, 150)
@@ -1416,6 +1436,9 @@ class P2pEngine(private val context: Context) {
                     _activeTransferStatus.value = "Receiving: $rxName"
                     _activeTransferProgress.value = 0f
                 }
+                "FILE_ACK" -> {
+                    fileAcks.tryEmit(json.optString("id"))
+                }
                 "FILE_END" -> {
                     val id = rxId
                     val file = rxFile
@@ -1431,7 +1454,10 @@ class P2pEngine(private val context: Context) {
                                 else "Incomplete: ${it.mediaName}"
                             )
                         }
-                        if (complete) audioTonePlayer.playTone(950.0, 150)
+                        if (complete) {
+                            audioTonePlayer.playTone(950.0, 150)
+                            sendControl("FILE_ACK") { put("id", id) }
+                        }
                     }
                     _activeTransferStatus.value = null
                     _activeTransferProgress.value = null
@@ -1491,8 +1517,12 @@ class P2pEngine(private val context: Context) {
 
     companion object {
         private const val MAX_FILE_BYTES = 1024L * 1024 * 1024
-        private const val CHUNK_BYTES = 16 * 1024
-        private const val MAX_BUFFERED_BYTES = 1L * 1024 * 1024
+        // 64 KB per message (WebRTC allows up to 256 KB) = 4x fewer messages than before.
+        private const val CHUNK_BYTES = 64 * 1024
+        // How much may wait in the send queue. Bigger = the line is always full (faster), but chat /
+        // call buttons have to wait behind it, so it is kept at 2 MB.
+        private const val MAX_BUFFERED_BYTES = 2L * 1024 * 1024
+        private const val ACK_TIMEOUT_MS = 120_000L
 
         // Screen sharing: longest side of the shared picture (pixels)
         private const val SCREEN_SHARE_MAX_SIDE = 1920
