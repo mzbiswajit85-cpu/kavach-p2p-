@@ -287,12 +287,23 @@ fun KavachApp(
         }
     }
 
+    // Remember the typed username + password on this phone ONLY after the pairing has succeeded.
+    var pendingLogin by remember { mutableStateOf<Pair<String, String>?>(null) }
+    LaunchedEffect(connStatus) {
+        val p = pendingLogin
+        if (p != null && connStatus == P2pConnectionStatus.PAIRED_UNLOCKED) {
+            deviceManager.bindIfNeeded(p.first, p.second)
+            pendingLogin = null
+        }
+    }
+
     if (!isLoggedIn) {
         LoginScreen(
             deviceManager = deviceManager,
             currentLanguage = currentLanguage,
             onLanguageChange = { currentLanguage = it },
             onLoginSuccess = { username, password ->
+                pendingLogin = Pair(username, password)
                 p2pEngine.startP2pPairing(username, password)
                 isLoggedIn = true
             }
