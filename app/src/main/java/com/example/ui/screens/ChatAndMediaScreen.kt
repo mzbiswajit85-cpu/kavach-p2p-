@@ -63,6 +63,18 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import android.widget.Toast
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material.icons.filled.Download
@@ -138,6 +150,9 @@ fun ChatAndMediaScreen(
             ).show()
         }
     }
+    // full-screen photo viewer (tap a photo -> zoom / check quality -> Save)
+    var viewerMsg by remember { mutableStateOf<ChatMessage?>(null) }
+
     val activeTransferProgress by p2pEngine.activeTransferProgress.collectAsState()
     val activeTransferStatus by p2pEngine.activeTransferStatus.collectAsState()
     val peerName by p2pEngine.peerUsername.collectAsState()
@@ -176,6 +191,15 @@ fun ChatAndMediaScreen(
             val mimeType = context.contentResolver.getType(uri) ?: "application/octet-stream"
             p2pEngine.sendMediaFile(uri, mimeType, fileName, fileSize)
         }
+    }
+
+    viewerMsg?.let { m ->
+        PhotoViewerDialog(
+            msg = m,
+            currentLanguage = currentLanguage,
+            onSave = saveMedia,
+            onClose = { viewerMsg = null }
+        )
     }
 
     Column(
@@ -328,7 +352,12 @@ fun ChatAndMediaScreen(
             }
 
             items(messages) { msg ->
-                ChatMessageItem(msg = msg, currentLanguage = currentLanguage, onSave = saveMedia)
+                ChatMessageItem(
+                    msg = msg,
+                    currentLanguage = currentLanguage,
+                    onSave = saveMedia,
+                    onOpenImage = { viewerMsg = it }
+                )
             }
         }
 
@@ -427,7 +456,14 @@ fun ChatAndMediaScreen(
 }
 
 @Composable
-fun ChatMessageItem(msg: ChatMessage, currentLanguage: IndianLanguage, onSave: (ChatMessage) -> Unit = {}) {
+fun ChatMessageItem(
+    msg: ChatMessage,
+    currentLanguage: IndianLanguage,
+    onSave: (ChatMessage) -> Unit = {},
+    onOpenImage: (ChatMessage) -> Unit = {}
+) {
+    val clipboard = LocalClipboardManager.current
+    val ctx = LocalContext.current
     val isMe = msg.sender == "me"
     val isSystem = msg.sender == "SYSTEM"
 
@@ -509,6 +545,7 @@ fun ChatMessageItem(msg: ChatMessage, currentLanguage: IndianLanguage, onSave: (
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .heightIn(min = 120.dp, max = 360.dp)
+                                    .clickable(enabled = ready) { onOpenImage(msg) }
                             )
                         } else {
                             Box(
@@ -577,21 +614,45 @@ fun ChatMessageItem(msg: ChatMessage, currentLanguage: IndianLanguage, onSave: (
                 }
 
                 if (msg.text.isNotBlank()) {
-                    Text(
-                        text = msg.text,
-                        color = Color.White,
-                        fontSize = 13.sp,
-                        lineHeight = 18.sp
-                    )
+                    // long-press = select words and copy; for plain text messages
+                    // the small copy icon below copies the whole message in one tap
+                    SelectionContainer {
+                        Text(
+                            text = msg.text,
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            lineHeight = 18.sp
+                        )
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = timeStr,
-                    color = TextMuted,
-                    fontSize = 10.sp,
-                    modifier = Modifier.align(Alignment.End)
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    if (msg.text.isNotBlank() && !msg.isMedia) {
+                        Icon(
+                            imageVector = Icons.Default.ContentCopy,
+                            contentDescription = "Copy",
+                            tint = TextMuted,
+                            modifier = Modifier
+                                .size(16.dp)
+                                .clickable {
+                                    clipboard.setText(AnnotatedString(msg.text))
+                                    Toast.makeText(ctx, "Copied", Toast.LENGTH_SHORT).show()
+                                }
+                        )
+                    } else {
+                        Spacer(modifier = Modifier.width(1.dp))
+                    }
+                    Text(
+                        text = timeStr,
+                        color = TextMuted,
+                        fontSize = 10.sp
+                    )
+                }
             }
         }
     }
@@ -602,5 +663,124 @@ private fun formatBytes(bytes: Long): String {
         bytes >= 1024 * 1024 -> String.format("%.1f MB", bytes / (1024f * 1024f))
         bytes >= 1024 -> String.format("%.1f KB", bytes / 1024f)
         else -> "$bytes B"
+    }
+}
+
+/**
+ * Full-screen photo viewer: pinch to zoom, drag to move, double-tap to zoom in / out.
+ * Look at the real quality first, then press Save.
+ */
+@Composable
+private fun PhotoViewerDialog(
+    msg: ChatMessage,
+    currentLanguage: IndianLanguage,
+    onSave: (ChatMessage) -> Unit,
+    onClose: () -> Unit
+) {
+    var scale by remember { mutableStateOf(1f) }
+    var offset by remember { mutableStateOf(Offset.Zero) }
+
+    Dialog(
+        onDismissRequest = onClose,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+        ) {
+            AsyncImage(
+                model = msg.mediaUri,
+                contentDescription = "P2P Photo",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(Unit) {
+                        detectTransformGestures { _, pan, zoom, _ ->
+                            val newScale = (scale * zoom).coerceIn(1f, 6f)
+                            scale = newScale
+                            offset = if (newScale <= 1f) Offset.Zero else offset + pan
+                        }
+                    }
+                    .pointerInput(Unit) {
+                        detectTapGestures(
+                            onDoubleTap = {
+                                if (scale > 1f) {
+                                    scale = 1f
+                                    offset = Offset.Zero
+                                } else {
+                                    scale = 2.5f
+                                }
+                            }
+                        )
+                    }
+                    .graphicsLayer(
+                        scaleX = scale,
+                        scaleY = scale,
+                        translationX = offset.x,
+                        translationY = offset.y
+                    )
+            )
+
+            // top bar: close + file info
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .fillMaxWidth()
+                    .padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(
+                    onClick = onClose,
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.6f))
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Close",
+                        tint = Color.White
+                    )
+                }
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                    text = "${msg.mediaName ?: ""}  •  ${formatBytes(msg.mediaSize)}",
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .weight(1f)
+                        .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+            }
+
+            // bottom: download
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 28.dp)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(EmeraldGreen)
+                    .clickable { onSave(msg) }
+                    .padding(horizontal = 22.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Download,
+                    contentDescription = "Save",
+                    tint = Color.Black,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = UiText.get(currentLanguage, "save"),
+                    color = Color.Black,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
     }
 }
