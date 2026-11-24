@@ -2,6 +2,8 @@ package com.example
 
 import android.Manifest
 import android.app.Activity
+import android.app.KeyguardManager
+import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -11,6 +13,7 @@ import android.provider.Settings
 import android.media.projection.MediaProjectionManager
 import android.os.Bundle
 import android.view.MotionEvent
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -27,6 +30,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.lifecycleScope
+import com.example.model.CallStatus
 import com.example.model.DeviceManager
 import com.example.model.IndianLanguage
 import com.example.model.P2pConnectionStatus
@@ -38,6 +43,7 @@ import com.example.ui.screens.MainDashboardScreen
 import com.example.ui.theme.BlackBackground
 import com.example.ui.theme.KavachTheme
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private lateinit var deviceManager: DeviceManager
@@ -49,6 +55,15 @@ class MainActivity : ComponentActivity() {
 
         deviceManager = DeviceManager(applicationContext)
         p2pEngine = EngineHolder.get(applicationContext)   // one engine for the whole process
+
+        // Opened by the "incoming call" notification (full-screen on the lock screen)
+        handleCallIntent(intent)
+
+        // INCOMING CALL: show this app on top of the lock screen and wake the screen - but ONLY while
+        // the call is ringing. At every other time the app stays hidden behind the lock screen.
+        lifecycleScope.launch {
+            p2pEngine.callStatus.collect { st -> showOverLockScreen(st == CallStatus.RINGING_INCOMING) }
+        }
 
         setContent {
             KavachTheme {
@@ -62,6 +77,59 @@ class MainActivity : ComponentActivity() {
                     )
                 }
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleCallIntent(intent)
+    }
+
+    private fun handleCallIntent(i: Intent?) {
+        if (i == null) return
+        val incoming = i.getBooleanExtra(EXTRA_INCOMING, false)
+        val answer = i.getBooleanExtra(EXTRA_ANSWER, false)
+        if (incoming || answer) showOverLockScreen(true)
+        if (answer) {
+            i.removeExtra(EXTRA_ANSWER)
+            answerAfterUnlock()
+        }
+    }
+
+    /** Lock-screen visibility is switched ON only while a call rings. */
+    @Suppress("DEPRECATION")
+    private fun showOverLockScreen(on: Boolean) {
+        if (Build.VERSION.SDK_INT >= 27) {
+            setShowWhenLocked(on)
+            setTurnScreenOn(on)
+        } else {
+            val f = WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+            if (on) window.addFlags(f) else window.clearFlags(f)
+        }
+        // keep the screen from timing out while it rings
+        if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
+    /** "Answer" button of the notification: unlock the phone first (PIN / pattern), then accept. */
+    @Suppress("DEPRECATION")
+    private fun answerAfterUnlock() {
+        val e = EngineHolder.peek() ?: return
+        if (e.callStatus.value != CallStatus.RINGING_INCOMING) return
+        val km = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+        if (!km.isKeyguardLocked) {
+            e.acceptIncomingCall()
+            return
+        }
+        if (Build.VERSION.SDK_INT >= 26) {
+            km.requestDismissKeyguard(this, object : KeyguardManager.KeyguardDismissCallback() {
+                override fun onDismissSucceeded() {
+                    if (e.callStatus.value == CallStatus.RINGING_INCOMING) e.acceptIncomingCall()
+                }
+            })
+        } else {
+            window.addFlags(WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD)
         }
     }
 
@@ -80,6 +148,11 @@ class MainActivity : ComponentActivity() {
         if (e != null && e.connectionStatus.value != P2pConnectionStatus.UNPAIRED_LOCKED) {
             CallKeepAliveService.start(this)
         }
+    }
+
+    companion object {
+        const val EXTRA_INCOMING = "kavach_incoming_call"
+        const val EXTRA_ANSWER = "kavach_answer_call"
     }
 
     // NOTE: the connection is NOT cut here any more. It is cut only by "Logout / Disconnect",
@@ -167,6 +240,28 @@ fun KavachApp(
             isLoggedIn = false
         } else {
             CallKeepAliveService.start(context)
+        }
+    }
+
+    // Android 14+: the "show incoming call on the lock screen" permission must be allowed by the user.
+    // Ask ONCE (Android opens its own settings page).
+    LaunchedEffect(isLoggedIn) {
+        if (isLoggedIn && Build.VERSION.SDK_INT >= 34) {
+            delay(2500)   // not at the same moment as the other Android question boxes
+            val prefs = context.getSharedPreferences("kavach_prefs", Context.MODE_PRIVATE)
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (!nm.canUseFullScreenIntent() && !prefs.getBoolean("asked_fullscreen", false)) {
+                prefs.edit().putBoolean("asked_fullscreen", true).apply()
+                try {
+                    context.startActivity(
+                        Intent(
+                            Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
+                            Uri.parse("package:" + context.packageName)
+                        )
+                    )
+                } catch (_: Exception) {
+                }
+            }
         }
     }
 
