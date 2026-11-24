@@ -64,6 +64,11 @@ class SensorsManager(private val context: Context) : SensorEventListener {
     @Volatile private var lastInteractionAt = System.currentTimeMillis()
     fun noteUserInteraction() { lastInteractionAt = System.currentTimeMillis() }
 
+    // Set by the engine: "an incoming call is ringing right now?" and "silence the ringtone".
+    // A deliberate power-button press during an incoming call only silences the ringtone.
+    @Volatile var isIncomingRinging: () -> Boolean = { false }
+    @Volatile var onSilenceRingtone: () -> Unit = {}
+
     fun setDropEnabled(on: Boolean) {
         _dropEnabled.value = on
         prefs.edit().putBoolean("drop", on).apply()
@@ -158,11 +163,16 @@ class SensorsManager(private val context: Context) : SensorEventListener {
                         // Automatic timeout turns the screen off after ~'timeout' ms of no touch.
                         // Screen going off clearly EARLIER than that = deliberate power-button press.
                         if (idle < timeout - 3000L) {
-                            triggerDetection(
-                                DetectionTriggerType.POWER_BUTTON_PRESS,
-                                "Power button pressed while screen was in use",
-                                "Power Key Event"
-                            )
+                            if (isIncomingRinging()) {
+                                // normal phone behaviour: power button = silence the ringing
+                                onSilenceRingtone()
+                            } else {
+                                triggerDetection(
+                                    DetectionTriggerType.POWER_BUTTON_PRESS,
+                                    "Power button pressed while screen was in use",
+                                    "Power Key Event"
+                                )
+                            }
                         }
                     }
                 }
