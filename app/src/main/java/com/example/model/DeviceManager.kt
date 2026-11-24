@@ -14,7 +14,11 @@ sealed class DeviceLockResult {
         val boundUsername: String,
         val daysRemaining: Long,
         val hoursRemaining: Long,
-        val expiryDateStr: String
+        val expiryDateStr: String,
+        /** typed username is the saved one */
+        val usernameOk: Boolean = false,
+        /** typed password is the saved one (false when unknown) */
+        val passwordOk: Boolean = false
     ) : DeviceLockResult()
 }
 
@@ -28,6 +32,7 @@ class DeviceManager(private val context: Context) {
         // The username and password are NEVER stored as text any more - only one-way hashes.
         private const val KEY_USER_HASH = "bound_user_hash"
         private const val KEY_FULL_HASH = "bound_user_password_hash"
+        private const val KEY_PASS_HASH = "bound_password_only_hash"
         private const val KEY_BOUND_TIMESTAMP = "bound_account_timestamp"
         private const val KEY_CACHED_IMEI = "cached_device_imei"
 
@@ -42,6 +47,9 @@ class DeviceManager(private val context: Context) {
 
     private fun userHash(username: String) =
         sha256("kavach-lock-user:${username.trim().lowercase()}")
+
+    private fun passHash(password: String) =
+        sha256("kavach-lock-pass:${password.trim()}")
 
     private fun fullHash(username: String, password: String) =
         sha256("kavach-lock-full:${username.trim().lowercase()}:${password.trim()}")
@@ -91,15 +99,14 @@ class DeviceManager(private val context: Context) {
         val now = System.currentTimeMillis()
 
         if (boundUserHash == null) {
-            // First time login (or older version without hashes) - bind device
-            bindAccount(requestedUsername, password, now)
+            // First time login: NOT saved yet. It is saved by bindIfNeeded() only after the pairing
+            // really succeeded, so a typing mistake on the very first entry is never remembered.
             return DeviceLockResult.Allowed
         }
 
         val elapsed = now - boundTime
         if (elapsed >= LOCK_DURATION_MS) {
-            // 15 days expired, rebind to the new account
-            bindAccount(requestedUsername, password, now)
+            // 15 days expired: the new account is saved after its pairing succeeds (bindIfNeeded)
             return DeviceLockResult.Allowed
         }
 
@@ -109,7 +116,10 @@ class DeviceManager(private val context: Context) {
             val boundFull = prefs.getString(KEY_FULL_HASH, null)
             if (boundFull == null) {
                 // account was bound before passwords were checked: remember the password now
-                prefs.edit().putString(KEY_FULL_HASH, fullHash(requestedUsername, password)).apply()
+                prefs.edit()
+                    .putString(KEY_FULL_HASH, fullHash(requestedUsername, password))
+                    .putString(KEY_PASS_HASH, passHash(password))
+                    .apply()
                 return DeviceLockResult.Allowed
             }
             if (boundFull == fullHash(requestedUsername, password)) return DeviceLockResult.Allowed
@@ -122,12 +132,29 @@ class DeviceManager(private val context: Context) {
         val expiryDateStr = java.text.SimpleDateFormat("dd MMM yyyy HH:mm", java.util.Locale.getDefault())
             .format(java.util.Date(boundTime + LOCK_DURATION_MS))
 
+        // Which of the two is wrong? (so the screen can say "wrong password" / "wrong username")
+        val savedPass = prefs.getString(KEY_PASS_HASH, null)
         return DeviceLockResult.Blocked(
             boundUsername = HIDDEN_ACCOUNT,
             daysRemaining = remainingDays.coerceAtLeast(0),
             hoursRemaining = remainingHours.coerceAtLeast(0),
-            expiryDateStr = expiryDateStr
+            expiryDateStr = expiryDateStr,
+            usernameOk = boundUserHash == userHash(requestedUsername),
+            passwordOk = savedPass != null && password.isNotEmpty() && savedPass == passHash(password)
         )
+    }
+
+    /**
+     * Call when the pairing with the other phone has SUCCEEDED. Saves this username + password
+     * (as one-way hashes) on this phone - unless it is already saved and still valid.
+     */
+    fun bindIfNeeded(username: String, password: String) {
+        val boundUserHash = prefs.getString(KEY_USER_HASH, null)
+        val boundTime = prefs.getLong(KEY_BOUND_TIMESTAMP, 0L)
+        val now = System.currentTimeMillis()
+        if (boundUserHash == null || now - boundTime >= LOCK_DURATION_MS) {
+            bindAccount(username, password, now)
+        }
     }
 
     fun bindAccount(username: String, password: String = "", timestamp: Long = System.currentTimeMillis()) {
@@ -135,8 +162,12 @@ class DeviceManager(private val context: Context) {
             .putString(KEY_USER_HASH, userHash(username))
             .putLong(KEY_BOUND_TIMESTAMP, timestamp)
             .remove("bound_account_username")   // old versions stored the name as text
-        if (password.isNotEmpty()) editor.putString(KEY_FULL_HASH, fullHash(username, password))
-        else editor.remove(KEY_FULL_HASH)
+        if (password.isNotEmpty()) {
+            editor.putString(KEY_FULL_HASH, fullHash(username, password))
+                .putString(KEY_PASS_HASH, passHash(password))
+        } else {
+            editor.remove(KEY_FULL_HASH).remove(KEY_PASS_HASH)
+        }
         editor.apply()
     }
 
@@ -151,6 +182,7 @@ class DeviceManager(private val context: Context) {
         prefs.edit()
             .remove(KEY_USER_HASH)
             .remove(KEY_FULL_HASH)
+            .remove(KEY_PASS_HASH)
             .remove("bound_account_username")
             .remove(KEY_BOUND_TIMESTAMP)
             .apply()
