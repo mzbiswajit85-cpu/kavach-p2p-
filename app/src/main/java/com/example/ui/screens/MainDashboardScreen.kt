@@ -1,6 +1,12 @@
 package com.example.ui.screens
 
+import android.app.Activity
+import android.app.KeyguardManager
+import android.content.Context
+import android.content.ContextWrapper
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -93,6 +99,24 @@ fun MainDashboardScreen(
     val callStatus by p2pEngine.callStatus.collectAsState()
     val callType by p2pEngine.callType.collectAsState()
 
+    // INCOMING CALL on ANY tab (Calls / Chat / Sensors / Settings): a full-screen call view is shown
+    // above everything. If the phone is locked it only offers End + "Unlock"; after unlocking
+    // the Accept button appears.
+    val context = LocalContext.current
+    val keyguard = remember { context.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager }
+    var deviceLocked by remember { mutableStateOf(keyguard.isKeyguardLocked) }
+    val incomingRinging = callStatus == CallStatus.RINGING_INCOMING
+    LaunchedEffect(callStatus) {
+        if (callStatus == CallStatus.RINGING_INCOMING) {
+            while (true) {
+                deviceLocked = keyguard.isKeyguardLocked
+                delay(300)
+            }
+        } else {
+            deviceLocked = false
+        }
+    }
+
     var activeAlertText by remember { mutableStateOf<String?>(null) }
     var showLanguageMenu by remember { mutableStateOf(false) }
     // full-screen video call: no top bar, no bottom bar
@@ -115,6 +139,10 @@ fun MainDashboardScreen(
         }
     }
 
+    // the Back button must not cut the pairing while a call is ringing
+    BackHandler(enabled = incomingRinging) { }
+
+    Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
         modifier = Modifier
             .fillMaxSize()
@@ -392,4 +420,39 @@ fun MainDashboardScreen(
             }
         }
     }
+
+    // ---- incoming call overlay (above the tabs, the top bar and the bottom bar)
+    if (incomingRinging) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0xFF07070A))
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(16.dp)
+        ) {
+            BouncingRingingView(
+                peerName = peerName,
+                callType = callType,
+                isIncoming = true,
+                onAccept = {
+                    selectedTab = 0
+                    p2pEngine.acceptIncomingCall()
+                },
+                onDecline = { p2pEngine.endCall() },
+                currentLanguage = currentLanguage,
+                isLocked = deviceLocked,
+                onUnlock = { requestPhoneUnlock(context, keyguard) }
+            )
+        }
+    }
+    } // Box
+}
+
+/** Asks Android to show its own unlock screen (PIN / pattern / fingerprint). */
+private fun requestPhoneUnlock(context: Context, km: KeyguardManager) {
+    var c: Context? = context
+    while (c is ContextWrapper && c !is Activity) c = c.baseContext
+    val act = c as? Activity ?: return
+    if (Build.VERSION.SDK_INT >= 26) km.requestDismissKeyguard(act, null)
 }
