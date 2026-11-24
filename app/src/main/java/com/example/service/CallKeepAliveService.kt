@@ -17,6 +17,16 @@ import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
+import com.example.model.CallStatus
+import com.example.model.CallType
+import com.example.model.P2pConnectionStatus
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.launch
 
 /**
  * Keeps ONE P2pEngine alive for the whole process, so the connection does not die when the
@@ -33,67 +43,195 @@ object EngineHolder {
 }
 
 /**
- * Android "foreground service": a small, permanent notification ("Kavach connected").
+ * Android "foreground service": a small, permanent notification.
  * It tells Android NOT to freeze or kill the app while it is in the background, so the
  * P2P connection, the microphone and the camera keep working when you open another app.
+ *
+ * The notification now follows the real state by itself (it listens to the engine, so it also
+ * updates while the app is in the background):
+ *   waiting for the other phone / connected / calling / in call (running timer)
+ * and has buttons:  [Disconnect]  and, during a call, [End call].
+ *
+ * INCOMING call: a second, high-priority notification with a full-screen intent is shown, so the
+ * call screen appears on top of the lock screen (ringtone plays from the engine). Buttons:
+ * [Decline] and [Answer] (Answer asks to unlock the phone first).
+ *
  * It runs only on the phone - it is not a server and costs nothing.
  */
 class CallKeepAliveService : Service() {
 
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
+    private val svcScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var stateJob: Job? = null
+    private var foregroundStarted = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_DISCONNECT) {
-            EngineHolder.peek()?.disconnectSession()
-            stopSelf()
-            return START_NOT_STICKY
+        when (intent?.action) {
+            ACTION_DISCONNECT -> {
+                EngineHolder.peek()?.disconnectSession()
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            ACTION_END_CALL -> {
+                // "End call" / "Decline" button of the notification: only the call ends,
+                // the P2P connection stays.
+                EngineHolder.peek()?.endCall()
+                if (!foregroundStarted) stopSelf()
+                return START_NOT_STICKY
+            }
         }
         try {
             startInForeground()
+            foregroundStarted = true
         } catch (_: Throwable) {
             stopSelf()
             return START_NOT_STICKY
         }
         acquireLocks()
+        observeEngine()
         return START_NOT_STICKY
     }
 
     private fun granted(p: String) =
         ContextCompat.checkSelfPermission(this, p) == PackageManager.PERMISSION_GRANTED
 
-    private fun startInForeground() {
-        val channelId = "kavach_connection"
-        val bn = getSharedPreferences("kavach_prefs", Context.MODE_PRIVATE)
-            .getString("lang_code", "en") == "bn"
+    private fun isBengali() = getSharedPreferences("kavach_prefs", Context.MODE_PRIVATE)
+        .getString("lang_code", "en") == "bn"
+
+    private fun createChannels() {
         if (Build.VERSION.SDK_INT >= 26) {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             nm.createNotificationChannel(
-                NotificationChannel(channelId, "Kavach connection", NotificationManager.IMPORTANCE_LOW)
+                NotificationChannel(CHANNEL_CONN, "Kavach connection", NotificationManager.IMPORTANCE_LOW)
             )
+            val incoming = NotificationChannel(
+                CHANNEL_INCOMING, "Kavach incoming call", NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                // the ringtone is played by the engine itself, so the channel stays silent
+                setSound(null, null)
+                enableVibration(false)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            }
+            nm.createNotificationChannel(incoming)
         }
-        val open = PendingIntent.getActivity(
-            this, 0,
-            Intent(this, MainActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+    }
+
+    private fun activityIntent(code: Int, incoming: Boolean, answer: Boolean): PendingIntent {
+        val i = Intent(this, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        if (incoming) i.putExtra(MainActivity.EXTRA_INCOMING, true)
+        if (answer) i.putExtra(MainActivity.EXTRA_ANSWER, true)
+        return PendingIntent.getActivity(
+            this, code, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+    }
+
+    private fun serviceIntent(code: Int, action: String): PendingIntent =
+        PendingIntent.getService(
+            this, code,
+            Intent(this, CallKeepAliveService::class.java).setAction(action),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
-        val disconnect = PendingIntent.getService(
-            this, 1,
-            Intent(this, CallKeepAliveService::class.java).setAction(ACTION_DISCONNECT),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-        val notification: Notification = NotificationCompat.Builder(this, channelId)
+
+    /** The permanent notification, built from the CURRENT engine state. */
+    private fun buildOngoingNotification(): Notification {
+        createChannels()
+        val bn = isBengali()
+        val e = EngineHolder.peek()
+        val conn = e?.connectionStatus?.value ?: P2pConnectionStatus.PAIRING_HANDSHAKE
+        val call = e?.callStatus?.value ?: CallStatus.IDLE
+        val type = e?.callType?.value ?: CallType.NONE
+        val video = type == CallType.VIDEO
+
+        val text = when {
+            call == CallStatus.CONNECTED ->
+                if (video) (if (bn) "ভিডিও কল চলছে" else "Video call in progress")
+                else (if (bn) "অডিও কল চলছে" else "Audio call in progress")
+            call == CallStatus.RINGING_OUTGOING -> if (bn) "কল করা হচ্ছে…" else "Calling…"
+            call == CallStatus.RINGING_INCOMING -> if (bn) "ইনকামিং কল" else "Incoming call"
+            conn == P2pConnectionStatus.PAIRED_UNLOCKED -> if (bn) "সংযুক্ত" else "Connected"
+            else -> if (bn) "অন্য ডিভাইসের অপেক্ষায়…" else "Waiting for the other device…"
+        }
+
+        val b = NotificationCompat.Builder(this, CHANNEL_CONN)
             .setContentTitle("Kavach P2P")
-            .setContentText(if (bn) "সংযুক্ত" else "Connected")
+            .setContentText(text)
             .setSmallIcon(android.R.drawable.stat_sys_phone_call)
             .setOngoing(true)
-            .setContentIntent(open)
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, if (bn) "বিচ্ছিন্ন করুন" else "Disconnect", disconnect)
-            .build()
+            .setOnlyAlertOnce(true)
+            .setContentIntent(activityIntent(0, incoming = false, answer = false))
 
+        if (call == CallStatus.CONNECTED) {
+            // running call timer inside the notification
+            val seconds = e?.callDurationSeconds?.value ?: 0L
+            b.setUsesChronometer(true)
+                .setShowWhen(true)
+                .setWhen(System.currentTimeMillis() - seconds * 1000L)
+        } else {
+            b.setShowWhen(false)
+        }
+
+        if (call == CallStatus.CONNECTED || call == CallStatus.RINGING_OUTGOING) {
+            b.addAction(
+                android.R.drawable.ic_menu_close_clear_cancel,
+                if (bn) "কল শেষ করুন" else "End call",
+                serviceIntent(2, ACTION_END_CALL)
+            )
+        } else if (call == CallStatus.RINGING_INCOMING) {
+            b.addAction(
+                android.R.drawable.ic_menu_close_clear_cancel,
+                if (bn) "কেটে দিন" else "Decline",
+                serviceIntent(2, ACTION_END_CALL)
+            )
+        }
+        b.addAction(
+            android.R.drawable.ic_menu_close_clear_cancel,
+            if (bn) "বিচ্ছিন্ন করুন" else "Disconnect",
+            serviceIntent(1, ACTION_DISCONNECT)
+        )
+        return b.build()
+    }
+
+    /** High-priority "incoming call" notification (full-screen on the lock screen). */
+    private fun buildIncomingNotification(): Notification {
+        createChannels()
+        val bn = isBengali()
+        val e = EngineHolder.peek()
+        val video = e?.callType?.value == CallType.VIDEO
+        val who = e?.peerUsername?.value ?: "Kavach P2P"
+        val title = if (bn) "ইনকামিং কল" else "Incoming call"
+        val kind = if (video) (if (bn) "ভিডিও কল" else "Video call") else (if (bn) "অডিও কল" else "Audio call")
+        val full = activityIntent(4, incoming = true, answer = false)
+        return NotificationCompat.Builder(this, CHANNEL_INCOMING)
+            .setSmallIcon(android.R.drawable.stat_sys_phone_call)
+            .setContentTitle("$title • $who")
+            .setContentText(kind)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setOngoing(true)
+            .setAutoCancel(false)
+            .setTimeoutAfter(60_000L)
+            .setContentIntent(full)
+            .setFullScreenIntent(full, true)
+            .addAction(
+                android.R.drawable.ic_menu_close_clear_cancel,
+                if (bn) "কেটে দিন" else "Decline",
+                serviceIntent(2, ACTION_END_CALL)
+            )
+            .addAction(
+                android.R.drawable.ic_menu_call,
+                if (bn) "রিসিভ (আনলক করে)" else "Answer (unlock)",
+                activityIntent(3, incoming = true, answer = true)
+            )
+            .build()
+    }
+
+    private fun startInForeground() {
+        val notification = buildOngoingNotification()
         when {
             Build.VERSION.SDK_INT >= 30 -> {
                 var type = 0
@@ -105,6 +243,27 @@ class CallKeepAliveService : Service() {
             Build.VERSION.SDK_INT >= 29 ->
                 startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
             else -> startForeground(NOTIF_ID, notification)
+        }
+    }
+
+    /** Re-draws the notification(s) whenever the connection / call state changes. */
+    private fun observeEngine() {
+        if (stateJob?.isActive == true) return
+        val e = EngineHolder.get(applicationContext)
+        stateJob = svcScope.launch {
+            combine(e.connectionStatus, e.callStatus, e.callType) { c, s, t -> Triple(c, s, t) }
+                .collect { (_, status, _) ->
+                    val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                    try {
+                        nm.notify(NOTIF_ID, buildOngoingNotification())
+                        if (status == CallStatus.RINGING_INCOMING) {
+                            nm.notify(INCOMING_ID, buildIncomingNotification())
+                        } else {
+                            nm.cancel(INCOMING_ID)
+                        }
+                    } catch (_: Throwable) {
+                    }
+                }
         }
     }
 
@@ -132,6 +291,13 @@ class CallKeepAliveService : Service() {
     }
 
     override fun onDestroy() {
+        stateJob?.cancel()
+        svcScope.cancel()
+        foregroundStarted = false
+        try {
+            (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(INCOMING_ID)
+        } catch (_: Throwable) {
+        }
         try { if (wakeLock?.isHeld == true) wakeLock?.release() } catch (_: Throwable) {}
         try { if (wifiLock?.isHeld == true) wifiLock?.release() } catch (_: Throwable) {}
         wakeLock = null
@@ -141,7 +307,11 @@ class CallKeepAliveService : Service() {
 
     companion object {
         private const val NOTIF_ID = 4712
+        private const val INCOMING_ID = 4713
+        private const val CHANNEL_CONN = "kavach_connection"
+        private const val CHANNEL_INCOMING = "kavach_incoming_call"
         private const val ACTION_DISCONNECT = "com.example.action.DISCONNECT"
+        private const val ACTION_END_CALL = "com.example.action.END_CALL"
 
         fun start(ctx: Context) {
             try {
