@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- files received from the other phone (saved by P2pEngine in filesDir/received) -->
+    <files-path name="received" path="received/" />
+    <external-files-path name="saved" path="Kavach/" />
+</paths>
