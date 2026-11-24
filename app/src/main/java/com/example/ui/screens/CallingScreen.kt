@@ -536,14 +536,17 @@ private fun CallingDashboardView(
  * Bouncing Calling Animation & Ringing Screen
  */
 @Composable
-private fun BouncingRingingView(
+internal fun BouncingRingingView(
     peerName: String,
     callType: CallType,
     isIncoming: Boolean,
     onAccept: () -> Unit,
     onDecline: () -> Unit,
-    currentLanguage: IndianLanguage
+    currentLanguage: IndianLanguage,
+    isLocked: Boolean = false,
+    onUnlock: () -> Unit = {}
 ) {
+    val bn = currentLanguage == IndianLanguage.BENGALI
     val infiniteTransition = rememberInfiniteTransition(label = "bouncing_call")
     val bounceScale by infiniteTransition.animateFloat(
         initialValue = 0.9f,
@@ -633,7 +636,54 @@ private fun BouncingRingingView(
         Spacer(modifier = Modifier.height(60.dp))
 
         // Action Buttons: prominent RED disconnect button, or Green accept + Red decline if incoming
-        if (isIncoming) {
+        if (isIncoming && isLocked) {
+            // PHONE IS LOCKED: the call can only be ended from here. To answer, unlock the phone first.
+            Text(
+                text = if (bn) "রিসিভ করতে আগে ফোন আনলক করুন" else "Unlock the phone to answer",
+                color = TextMuted,
+                fontSize = 13.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp)
+            )
+            Spacer(modifier = Modifier.height(20.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(
+                    onClick = onDecline,
+                    colors = IconButtonDefaults.iconButtonColors(containerColor = NeonRed),
+                    modifier = Modifier
+                        .size(64.dp)
+                        .testTag("decline_call_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.CallEnd,
+                        contentDescription = "End Call",
+                        tint = Color.White,
+                        modifier = Modifier.size(32.dp)
+                    )
+                }
+                IconButton(
+                    onClick = onUnlock,
+                    colors = IconButtonDefaults.iconButtonColors(containerColor = DarkSurfaceElevated),
+                    modifier = Modifier
+                        .size(64.dp)
+                        .border(2.dp, EmeraldGreen, CircleShape)
+                        .testTag("unlock_to_answer_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Lock,
+                        contentDescription = "Unlock",
+                        tint = EmeraldGreen,
+                        modifier = Modifier.size(30.dp)
+                    )
+                }
+            }
+        } else if (isIncoming) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceEvenly,
