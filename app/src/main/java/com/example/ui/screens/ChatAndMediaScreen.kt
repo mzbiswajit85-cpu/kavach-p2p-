@@ -68,6 +68,8 @@ import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.OpenInNew
+import com.example.service.FileOpener
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -152,6 +154,9 @@ fun ChatAndMediaScreen(
     }
     // full-screen photo viewer (tap a photo -> zoom / check quality -> Save)
     var viewerMsg by remember { mutableStateOf<ChatMessage?>(null) }
+
+    // only the phone's own keyboard may be used for typing messages
+    val kbOk = com.example.service.rememberSystemKeyboardOk()
 
     val activeTransferProgress by p2pEngine.activeTransferProgress.collectAsState()
     val activeTransferStatus by p2pEngine.activeTransferStatus.collectAsState()
@@ -363,6 +368,8 @@ fun ChatAndMediaScreen(
 
         Spacer(modifier = Modifier.height(8.dp))
 
+        if (!kbOk) com.example.service.KeyboardBlockedNotice(currentLanguage)
+
         // Input Row
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -399,7 +406,7 @@ fun ChatAndMediaScreen(
                         fontSize = 13.sp
                     )
                 },
-                enabled = isPaired,
+                enabled = isPaired && kbOk,
                 singleLine = true,
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedTextColor = Color.White,
@@ -437,7 +444,7 @@ fun ChatAndMediaScreen(
                         messageText = ""
                     }
                 },
-                enabled = isPaired && messageText.isNotBlank(),
+                enabled = isPaired && kbOk && messageText.isNotBlank(),
                 modifier = Modifier
                     .size(48.dp)
                     .clip(CircleShape)
@@ -529,6 +536,23 @@ fun ChatMessageItem(
                     val info = "${formatBytes(msg.mediaSize)} • ${ext.uppercase()}"
                     val isImage = msg.mediaType?.startsWith("image") == true
                     val isVideo = msg.mediaType?.startsWith("video") == true
+                    val isApk = FileOpener.isApk(fileName, msg.mediaType)
+
+                    // Open with the phone's own app: installer (apk), video player, document viewer ...
+                    val openFile: () -> Unit = {
+                        val src = msg.mediaUri
+                        if (src != null) {
+                            when (FileOpener.open(ctx, src, fileName, msg.mediaType)) {
+                                FileOpener.Result.NO_APP ->
+                                    Toast.makeText(ctx, UiText.get(currentLanguage, "no_app_to_open"), Toast.LENGTH_LONG).show()
+                                FileOpener.Result.NEED_INSTALL_PERMISSION ->
+                                    Toast.makeText(ctx, UiText.get(currentLanguage, "allow_install_hint"), Toast.LENGTH_LONG).show()
+                                FileOpener.Result.FAILED ->
+                                    Toast.makeText(ctx, UiText.get(currentLanguage, "no_app_to_open"), Toast.LENGTH_SHORT).show()
+                                FileOpener.Result.OPENED -> {}
+                            }
+                        }
+                    }
 
                     Box(
                         modifier = Modifier
@@ -551,7 +575,8 @@ fun ChatMessageItem(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(if (isVideo) 150.dp else 90.dp),
+                                    .height(if (isVideo) 150.dp else 90.dp)
+                                    .clickable(enabled = ready) { openFile() },
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
@@ -576,31 +601,60 @@ fun ChatMessageItem(
                                 .padding(horizontal = 6.dp, vertical = 2.dp)
                         )
 
-                        // Save button in the corner
+                        // Open / Install + Save buttons in the corner
                         if (ready) {
                             Row(
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
-                                    .padding(6.dp)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(Color.Black.copy(alpha = 0.7f))
-                                    .clickable { onSave(msg) }
-                                    .padding(horizontal = 10.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                    .padding(6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.Download,
-                                    contentDescription = "Save",
-                                    tint = EmeraldGreen,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = UiText.get(currentLanguage, "save"),
-                                    color = EmeraldGreen,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
+                                if (!isImage) {
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .background(Color.Black.copy(alpha = 0.7f))
+                                            .clickable { openFile() }
+                                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.OpenInNew,
+                                            contentDescription = "Open",
+                                            tint = EmeraldGreen,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = UiText.get(currentLanguage, if (isApk) "install" else "open"),
+                                            color = EmeraldGreen,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(Color.Black.copy(alpha = 0.7f))
+                                        .clickable { onSave(msg) }
+                                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Download,
+                                        contentDescription = "Save",
+                                        tint = EmeraldGreen,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = UiText.get(currentLanguage, "save"),
+                                        color = EmeraldGreen,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                             }
                         }
                     }
