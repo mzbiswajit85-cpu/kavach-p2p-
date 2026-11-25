@@ -4,6 +4,8 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.projection.MediaProjection
 import android.net.ConnectivityManager
@@ -1042,28 +1044,107 @@ class P2pEngine(private val context: Context) {
         }
     }
 
+    // ---------------------------------------------------------------- audio route
+    // Rule: a connected headset (3.5 mm wired / USB / Bluetooth) ALWAYS wins. Without a headset a
+    // video call starts on the loudspeaker and an audio call on the earpiece. The loudspeaker
+    // button overrides this until a headset is plugged in or out.
+    private val headsetTypes = setOf(
+        AudioDeviceInfo.TYPE_WIRED_HEADSET,
+        AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+        AudioDeviceInfo.TYPE_USB_HEADSET,
+        AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+        AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,   // most Bluetooth earphones first show up as A2DP
+        AudioDeviceInfo.TYPE_BLE_HEADSET
+    )
+    private var inCallAudio = false
+    private var userSpeakerChoice: Boolean? = null      // null = automatic
+    private var routeCallbackRegistered = false
+    private val routeCallback = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+            userSpeakerChoice = null
+            applyAudioRoute()
+        }
+
+        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+            userSpeakerChoice = null
+            applyAudioRoute()
+        }
+    }
+
+    private fun findHeadset(): AudioDeviceInfo? =
+        audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull { it.type in headsetTypes }
+
     @Suppress("DEPRECATION")
+    private fun applyAudioRoute() {
+        if (!inCallAudio) return
+        try {
+            val headset = findHeadset()
+            val video = _callType.value == CallType.VIDEO
+            val speaker = userSpeakerChoice ?: (headset == null && video)
+            if (Build.VERSION.SDK_INT >= 31) {
+                val devices = audioManager.availableCommunicationDevices
+                val target = when {
+                    speaker -> devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+                    headset != null -> devices.firstOrNull { it.type in headsetTypes }
+                    else -> devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE }
+                }
+                if (target != null) audioManager.setCommunicationDevice(target)
+                else audioManager.clearCommunicationDevice()
+            } else {
+                if (!speaker && (headset?.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || headset?.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP)) {
+                    audioManager.startBluetoothSco()
+                    audioManager.isBluetoothScoOn = true
+                } else {
+                    try { audioManager.stopBluetoothSco() } catch (_: Exception) {}
+                    audioManager.isBluetoothScoOn = false
+                }
+                audioManager.isSpeakerphoneOn = speaker
+            }
+            _isLoudspeaker.value = speaker
+        } catch (_: Exception) {
+        }
+    }
+
     private fun enterCallAudio(video: Boolean) {
         audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
         _isSpeakerMuted.value = false
         remoteAudioTrack?.setEnabled(true)
-        setLoud(video)          // video calls start on the loudspeaker, audio calls on the earpiece
+        inCallAudio = true
+        userSpeakerChoice = null
+        if (!routeCallbackRegistered) {
+            try {
+                audioManager.registerAudioDeviceCallback(routeCallback, Handler(Looper.getMainLooper()))
+                routeCallbackRegistered = true
+            } catch (_: Exception) {}
+        }
+        applyAudioRoute()
     }
 
     @Suppress("DEPRECATION")
     private fun exitCallAudio() {
+        inCallAudio = false
+        userSpeakerChoice = null
+        if (routeCallbackRegistered) {
+            try { audioManager.unregisterAudioDeviceCallback(routeCallback) } catch (_: Exception) {}
+            routeCallbackRegistered = false
+        }
         try {
-            audioManager.isSpeakerphoneOn = false
+            if (Build.VERSION.SDK_INT >= 31) {
+                audioManager.clearCommunicationDevice()
+            } else {
+                try { audioManager.stopBluetoothSco() } catch (_: Exception) {}
+                audioManager.isBluetoothScoOn = false
+                audioManager.isSpeakerphoneOn = false
+            }
             audioManager.mode = AudioManager.MODE_NORMAL
         } catch (_: Exception) {}
         _isLoudspeaker.value = false
         _isSpeakerMuted.value = false
     }
 
-    @Suppress("DEPRECATION")
     private fun setLoud(on: Boolean) {
-        audioManager.isSpeakerphoneOn = on
-        _isLoudspeaker.value = on
+        userSpeakerChoice = on
+        applyAudioRoute()
     }
 
     // ---------------------------------------------------------------- in-call toggles
