@@ -183,6 +183,11 @@ class CallKeepAliveService : Service() {
         } else {
             rv.setViewVisibility(com.example.R.id.n_timer, View.GONE)
         }
+        val loud = e?.isLoudspeaker?.value == true
+        rv.setInt(
+            com.example.R.id.n_speaker, "setBackgroundResource",
+            if (loud) com.example.R.drawable.notif_btn_green else com.example.R.drawable.notif_btn_gray
+        )
         rv.setViewVisibility(
             com.example.R.id.n_speaker,
             if (inCall && !video) View.VISIBLE else View.GONE
@@ -263,7 +268,7 @@ class CallKeepAliveService : Service() {
         if (stateJob?.isActive == true) return
         val e = EngineHolder.get(applicationContext)
         stateJob = svcScope.launch {
-            combine(e.connectionStatus, e.callStatus, e.callType, e.peerUsername) { c, s, t, _ -> Triple(c, s, t) }
+            combine(e.connectionStatus, e.callStatus, e.callType, e.peerUsername, e.isLoudspeaker) { c, s, t, _, _ -> Triple(c, s, t) }
                 .collect { (_, status, _) ->
                     val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                     try {
