@@ -1,6 +1,10 @@
 package com.example.ui.screens
 
 import org.webrtc.EglBase
+import org.webrtc.EglRenderer
+import org.webrtc.GlRectDrawer
+import org.webrtc.VideoFrame
+import org.webrtc.VideoSink
 import org.webrtc.RendererCommon
 import org.webrtc.SurfaceViewRenderer
 import org.webrtc.VideoTrack
@@ -1086,8 +1090,8 @@ private fun ActiveVideoCallView(
         val density = LocalDensity.current
         val wPx = with(density) { maxWidth.toPx() }
         val hPx = with(density) { maxHeight.toPx() }
-        val pipWPx = with(density) { 100.dp.toPx() }
-        val pipHPx = with(density) { 140.dp.toPx() }
+        val pipWPx = with(density) { 120.dp.toPx() }
+        val pipHPx = with(density) { 168.dp.toPx() }
         val marginPx = with(density) { 12.dp.toPx() }
         val topPx = with(density) { 56.dp.toPx() }
         val defaultPip = Offset(wPx - pipWPx - marginPx, topPx)
@@ -1128,16 +1132,14 @@ private fun ActiveVideoCallView(
             Box(
                 modifier = Modifier
                     .offset { IntOffset(currentPip.x.roundToInt(), currentPip.y.roundToInt()) }
-                    .size(width = 100.dp, height = 140.dp)
+                    .size(width = 120.dp, height = 168.dp)
             ) {
-                WebRtcVideoView(
+                RoundedWebRtcVideoView(
                     track = pipTrack,
                     eglContext = eglContext,
                     mirror = !swapped && localMirror,
-                    overlay = true,
-                    fit = pipFit,
-                    modifier = Modifier.fillMaxSize(),
-                    cornerRadiusDp = 8f
+                    cornerRadiusDp = 8f,
+                    modifier = Modifier.fillMaxSize()
                 )
                 // white border drawn on top of the (already rounded) video
                 Box(
@@ -1416,6 +1418,94 @@ fun WebRtcVideoView(
                 else RendererCommon.ScalingType.SCALE_ASPECT_FILL
             )
         },
+        modifier = modifier
+    )
+}
+
+
+/**
+ * A video view whose picture itself has rounded corners (used for the small picture-in-picture).
+ * A normal SurfaceView cannot be clipped, so this one draws into a TextureView, which can.
+ * Always fills the box (centre-crop), like SCALE_ASPECT_FILL.
+ */
+class RoundedTextureRenderer(context: android.content.Context) :
+    android.view.TextureView(context), VideoSink, android.view.TextureView.SurfaceTextureListener {
+    private val eglRenderer = EglRenderer("kavachPip")
+
+    init {
+        surfaceTextureListener = this
+    }
+
+    fun initRenderer(shared: EglBase.Context) {
+        eglRenderer.init(shared, EglBase.CONFIG_PLAIN, GlRectDrawer())
+    }
+
+    fun releaseRenderer() {
+        eglRenderer.release()
+    }
+
+    fun setMirror(on: Boolean) {
+        eglRenderer.setMirror(on)
+    }
+
+    override fun onFrame(frame: VideoFrame) {
+        eglRenderer.onFrame(frame)
+    }
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        super.onLayout(changed, left, top, right, bottom)
+        val w = right - left
+        val h = bottom - top
+        if (w > 0 && h > 0) eglRenderer.setLayoutAspectRatio(w.toFloat() / h.toFloat())
+    }
+
+    override fun onSurfaceTextureAvailable(st: android.graphics.SurfaceTexture, width: Int, height: Int) {
+        eglRenderer.createEglSurface(st)
+    }
+
+    override fun onSurfaceTextureSizeChanged(st: android.graphics.SurfaceTexture, width: Int, height: Int) {}
+
+    override fun onSurfaceTextureDestroyed(st: android.graphics.SurfaceTexture): Boolean {
+        val latch = java.util.concurrent.CountDownLatch(1)
+        eglRenderer.releaseEglSurface { latch.countDown() }
+        try { latch.await(1, java.util.concurrent.TimeUnit.SECONDS) } catch (_: InterruptedException) {}
+        return true
+    }
+
+    override fun onSurfaceTextureUpdated(st: android.graphics.SurfaceTexture) {}
+}
+
+@Composable
+fun RoundedWebRtcVideoView(
+    track: VideoTrack?,
+    eglContext: EglBase.Context,
+    mirror: Boolean,
+    cornerRadiusDp: Float,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val renderer = remember {
+        RoundedTextureRenderer(context).apply {
+            initRenderer(eglContext)
+            val radiusPx = cornerRadiusDp * context.resources.displayMetrics.density
+            outlineProvider = object : android.view.ViewOutlineProvider() {
+                override fun getOutline(view: android.view.View, outline: android.graphics.Outline) {
+                    outline.setRoundRect(0, 0, view.width, view.height, radiusPx)
+                }
+            }
+            clipToOutline = true
+        }
+    }
+    DisposableEffect(renderer) {
+        onDispose { try { renderer.releaseRenderer() } catch (_: Exception) {} }
+    }
+    DisposableEffect(renderer, track) {
+        track?.let { try { it.addSink(renderer) } catch (_: Exception) {} }
+        onDispose { track?.let { try { it.removeSink(renderer) } catch (_: Exception) {} } }
+    }
+    AndroidView(
+        factory = { renderer },
+        update = { it.setMirror(mirror) },
         modifier = modifier
     )
 }
