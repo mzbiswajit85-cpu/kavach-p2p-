@@ -1,5 +1,6 @@
 package com.example.service
 
+import android.app.NotificationManager
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
@@ -39,7 +40,21 @@ class AudioTonePlayer(private val ctx: Context? = null) {
         }
         val am = c.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         val mode = am.ringerMode
-        if (mode == AudioManager.RINGER_MODE_NORMAL) {
+        // Follow the phone's own settings: ringer Silent / Vibrate / Normal and Do Not Disturb.
+        //   Do Not Disturb ON (no calls allowed through) -> silent, no sound
+        //   Do Not Disturb "priority only"               -> vibrate only
+        val dnd = try {
+            (c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).currentInterruptionFilter
+        } catch (_: Exception) {
+            NotificationManager.INTERRUPTION_FILTER_ALL
+        }
+        val dndAll = dnd == NotificationManager.INTERRUPTION_FILTER_ALL ||
+            dnd == NotificationManager.INTERRUPTION_FILTER_UNKNOWN
+        val dndBlocksAll = dnd == NotificationManager.INTERRUPTION_FILTER_NONE ||
+            dnd == NotificationManager.INTERRUPTION_FILTER_ALARMS
+        val playSound = mode == AudioManager.RINGER_MODE_NORMAL && dndAll
+        val vibrate = mode != AudioManager.RINGER_MODE_SILENT && !dndBlocksAll
+        if (playSound) {
             try {
                 val uri = RingtoneManager.getActualDefaultRingtoneUri(c, RingtoneManager.TYPE_RINGTONE)
                     ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
@@ -59,7 +74,7 @@ class AudioTonePlayer(private val ctx: Context? = null) {
                 startRinging()
             }
         }
-        if (mode != AudioManager.RINGER_MODE_SILENT) startVibration(c)
+        if (vibrate) startVibration(c)
     }
 
     @Suppress("DEPRECATION")
