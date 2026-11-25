@@ -13,6 +13,9 @@ import android.content.pm.ServiceInfo
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
+import android.view.View
+import android.widget.RemoteViews
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -73,6 +76,10 @@ class CallKeepAliveService : Service() {
             ACTION_DISCONNECT -> {
                 EngineHolder.peek()?.disconnectSession()
                 stopSelf()
+                return START_NOT_STICKY
+            }
+            ACTION_SPEAKER -> {
+                EngineHolder.peek()?.toggleLoudspeaker()
                 return START_NOT_STICKY
             }
             ACTION_END_CALL -> {
@@ -156,43 +163,48 @@ class CallKeepAliveService : Service() {
             else -> if (bn) "অন্য ডিভাইসের অপেক্ষায়…" else "Waiting for the other device…"
         }
 
-        val b = NotificationCompat.Builder(this, CHANNEL_CONN)
+        val inCall = call == CallStatus.CONNECTED || call == CallStatus.RINGING_OUTGOING ||
+            call == CallStatus.RINGING_INCOMING
+        val peer = e?.peerUsername?.value.orEmpty()
+
+        // Custom layout: name + timer on the left, round loudspeaker button (audio calls only)
+        // and round red hang-up button (audio AND video calls) on the right, and a dark pill
+        // with the word "Disconnect" underneath.
+        val rv = RemoteViews(packageName, com.example.R.layout.notif_call)
+        rv.setTextViewText(com.example.R.id.n_title, if (inCall && peer.isNotEmpty()) peer else "Kavach P2P")
+        rv.setTextViewText(com.example.R.id.n_text, text)
+        if (call == CallStatus.CONNECTED) {
+            val seconds = e?.callDurationSeconds?.value ?: 0L
+            rv.setViewVisibility(com.example.R.id.n_timer, View.VISIBLE)
+            rv.setChronometer(
+                com.example.R.id.n_timer,
+                SystemClock.elapsedRealtime() - seconds * 1000L, null, true
+            )
+        } else {
+            rv.setViewVisibility(com.example.R.id.n_timer, View.GONE)
+        }
+        rv.setViewVisibility(
+            com.example.R.id.n_speaker,
+            if (inCall && !video) View.VISIBLE else View.GONE
+        )
+        rv.setViewVisibility(com.example.R.id.n_end, if (inCall) View.VISIBLE else View.GONE)
+        rv.setTextViewText(com.example.R.id.n_disconnect, if (bn) "বিচ্ছিন্ন করুন" else "Disconnect")
+        rv.setOnClickPendingIntent(com.example.R.id.n_speaker, serviceIntent(5, ACTION_SPEAKER))
+        rv.setOnClickPendingIntent(com.example.R.id.n_end, serviceIntent(2, ACTION_END_CALL))
+        rv.setOnClickPendingIntent(com.example.R.id.n_disconnect, serviceIntent(1, ACTION_DISCONNECT))
+
+        return NotificationCompat.Builder(this, CHANNEL_CONN)
+            .setSmallIcon(android.R.drawable.stat_sys_phone_call)
             .setContentTitle("Kavach P2P")
             .setContentText(text)
-            .setSmallIcon(android.R.drawable.stat_sys_phone_call)
+            .setStyle(NotificationCompat.DecoratedCustomViewStyle())
+            .setCustomContentView(rv)
+            .setCustomBigContentView(rv)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
+            .setShowWhen(false)
             .setContentIntent(activityIntent(0, incoming = false, answer = false))
-
-        if (call == CallStatus.CONNECTED) {
-            // running call timer inside the notification
-            val seconds = e?.callDurationSeconds?.value ?: 0L
-            b.setUsesChronometer(true)
-                .setShowWhen(true)
-                .setWhen(System.currentTimeMillis() - seconds * 1000L)
-        } else {
-            b.setShowWhen(false)
-        }
-
-        if (call == CallStatus.CONNECTED || call == CallStatus.RINGING_OUTGOING) {
-            b.addAction(
-                android.R.drawable.ic_menu_close_clear_cancel,
-                if (bn) "কল শেষ করুন" else "End call",
-                serviceIntent(2, ACTION_END_CALL)
-            )
-        } else if (call == CallStatus.RINGING_INCOMING) {
-            b.addAction(
-                android.R.drawable.ic_menu_close_clear_cancel,
-                if (bn) "কেটে দিন" else "Decline",
-                serviceIntent(2, ACTION_END_CALL)
-            )
-        }
-        b.addAction(
-            android.R.drawable.ic_menu_close_clear_cancel,
-            if (bn) "বিচ্ছিন্ন করুন" else "Disconnect",
-            serviceIntent(1, ACTION_DISCONNECT)
-        )
-        return b.build()
+            .build()
     }
 
     /** High-priority "incoming call" notification (full-screen on the lock screen). */
@@ -251,7 +263,7 @@ class CallKeepAliveService : Service() {
         if (stateJob?.isActive == true) return
         val e = EngineHolder.get(applicationContext)
         stateJob = svcScope.launch {
-            combine(e.connectionStatus, e.callStatus, e.callType) { c, s, t -> Triple(c, s, t) }
+            combine(e.connectionStatus, e.callStatus, e.callType, e.peerUsername) { c, s, t, _ -> Triple(c, s, t) }
                 .collect { (_, status, _) ->
                     val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                     try {
@@ -312,6 +324,7 @@ class CallKeepAliveService : Service() {
         private const val CHANNEL_INCOMING = "kavach_incoming_call"
         private const val ACTION_DISCONNECT = "com.example.action.DISCONNECT"
         private const val ACTION_END_CALL = "com.example.action.END_CALL"
+        private const val ACTION_SPEAKER = "com.example.action.SPEAKER"
 
         fun start(ctx: Context) {
             try {
