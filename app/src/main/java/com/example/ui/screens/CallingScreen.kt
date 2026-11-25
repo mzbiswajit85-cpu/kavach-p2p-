@@ -1129,8 +1129,6 @@ private fun ActiveVideoCallView(
                 modifier = Modifier
                     .offset { IntOffset(currentPip.x.roundToInt(), currentPip.y.roundToInt()) }
                     .size(width = 100.dp, height = 140.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .border(1.dp, Color.White.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
             ) {
                 WebRtcVideoView(
                     track = pipTrack,
@@ -1138,7 +1136,14 @@ private fun ActiveVideoCallView(
                     mirror = !swapped && localMirror,
                     overlay = true,
                     fit = pipFit,
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier.fillMaxSize(),
+                    cornerRadiusDp = 8f
+                )
+                // white border drawn on top of the (already rounded) video
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .border(1.dp, Color.White.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
                 )
                 Box(
                     modifier = Modifier
@@ -1370,7 +1375,8 @@ fun WebRtcVideoView(
     mirror: Boolean,
     overlay: Boolean,
     modifier: Modifier = Modifier,
-    fit: Boolean = false
+    fit: Boolean = false,
+    cornerRadiusDp: Float = 0f
 ) {
     val context = LocalContext.current
     val renderer = remember {
@@ -1378,6 +1384,16 @@ fun WebRtcVideoView(
             setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL)
             setEnableHardwareScaler(true)
             if (overlay) setZOrderMediaOverlay(true)
+            if (cornerRadiusDp > 0f) {
+                // a video surface ignores Compose's .clip(): cut the rounded corners on the view itself
+                val radiusPx = cornerRadiusDp * context.resources.displayMetrics.density
+                outlineProvider = object : android.view.ViewOutlineProvider() {
+                    override fun getOutline(view: android.view.View, outline: android.graphics.Outline) {
+                        outline.setRoundRect(0, 0, view.width, view.height, radiusPx)
+                    }
+                }
+                clipToOutline = true
+            }
         }
     }
 
