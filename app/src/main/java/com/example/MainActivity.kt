@@ -4,6 +4,9 @@ import android.Manifest
 import android.app.Activity
 import android.app.KeyguardManager
 import android.app.NotificationManager
+import android.app.PictureInPictureParams
+import android.content.res.Configuration
+import android.util.Rational
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -35,7 +38,12 @@ import com.example.model.CallStatus
 import com.example.model.DeviceManager
 import com.example.model.IndianLanguage
 import com.example.model.P2pConnectionStatus
+import com.example.model.CallType
+import com.example.service.AppNotifier
+import com.example.service.AppState
+import com.example.service.AutoStartHelper
 import com.example.service.CallKeepAliveService
+import com.example.service.NotifText
 import com.example.service.EngineHolder
 import com.example.service.P2pEngine
 import com.example.ui.screens.LoginScreen
@@ -144,10 +152,38 @@ class MainActivity : ComponentActivity() {
     // (so it also covers microphone / camera permissions that were granted a moment ago).
     override fun onStart() {
         super.onStart()
+        AppState.visible = true
+        AppNotifier.clear(this)
         val e = EngineHolder.peek()
         if (e != null && e.connectionStatus.value != P2pConnectionStatus.UNPAIRED_LOCKED) {
             CallKeepAliveService.start(this)
         }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        AppState.visible = false
+    }
+
+    // Video call + Home button -> the call shrinks into a small floating window (picture-in-picture).
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        val e = EngineHolder.peek() ?: return
+        if (Build.VERSION.SDK_INT >= 26 &&
+            e.callStatus.value == CallStatus.CONNECTED && e.callType.value == CallType.VIDEO
+        ) {
+            try {
+                enterPictureInPictureMode(
+                    PictureInPictureParams.Builder().setAspectRatio(Rational(9, 16)).build()
+                )
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        AppState.inPip = isInPictureInPictureMode
     }
 
     companion object {
@@ -285,6 +321,38 @@ fun KavachApp(
                 }
             }
         }
+    }
+
+    // Xiaomi / Samsung / Oppo / Vivo ... kill background apps unless "Auto-start" is allowed.
+    // Ask ONCE, with a short explanation in the app language, then open the maker's own page.
+    var showAutoStart by remember { mutableStateOf(false) }
+    LaunchedEffect(isLoggedIn) {
+        if (isLoggedIn && AutoStartHelper.isNeeded()) {
+            delay(6000)   // after the other Android question boxes
+            val prefs = context.getSharedPreferences("kavach_prefs", Context.MODE_PRIVATE)
+            if (!prefs.getBoolean("asked_autostart", false)) {
+                prefs.edit().putBoolean("asked_autostart", true).apply()
+                showAutoStart = true
+            }
+        }
+    }
+    if (showAutoStart) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showAutoStart = false },
+            title = { androidx.compose.material3.Text(NotifText.getExtra(currentLanguage.code, NotifText.AUTO_TITLE)) },
+            text = { androidx.compose.material3.Text(NotifText.getExtra(currentLanguage.code, NotifText.AUTO_BODY)) },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    showAutoStart = false
+                    AutoStartHelper.open(context)
+                }) { androidx.compose.material3.Text(NotifText.getExtra(currentLanguage.code, NotifText.AUTO_OPEN)) }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { showAutoStart = false }) {
+                    androidx.compose.material3.Text(NotifText.getExtra(currentLanguage.code, NotifText.AUTO_LATER))
+                }
+            }
+        )
     }
 
     // Remember the typed username + password on this phone ONLY after the pairing has succeeded.
