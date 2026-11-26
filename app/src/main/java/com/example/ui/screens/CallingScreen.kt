@@ -1128,7 +1128,7 @@ private fun ActiveVideoCallView(
         )
 
         // ---- small picture-in-picture: drag anywhere, tap = swap
-        if (pipTrack != null) {
+        if (pipTrack != null && !com.example.service.AppState.inPip) {
             Box(
                 modifier = Modifier
                     .offset { IntOffset(currentPip.x.roundToInt(), currentPip.y.roundToInt()) }
@@ -1172,7 +1172,7 @@ private fun ActiveVideoCallView(
 
         // ---- auto-hiding top bar + buttons
         AnimatedVisibility(
-            visible = controlsVisible,
+            visible = controlsVisible && !com.example.service.AppState.inPip,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.fillMaxSize()
