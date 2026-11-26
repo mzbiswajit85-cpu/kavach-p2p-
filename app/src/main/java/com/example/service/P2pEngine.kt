@@ -22,6 +22,7 @@ import com.example.model.CallType
 import com.example.model.ChatMessage
 import com.example.model.DetectionLog
 import com.example.model.DetectionTriggerType
+import com.example.model.MissedCall
 import com.example.model.P2pConnectionStatus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -146,6 +147,30 @@ class P2pEngine(private val context: Context) {
 
     private val _messages = MutableStateFlow<List<ChatMessage>>(emptyList())
     val messages: StateFlow<List<ChatMessage>> = _messages.asStateFlow()
+
+    // missed calls of this session (shown as a small list on the Calls tab)
+    private val _missedCalls = MutableStateFlow<List<MissedCall>>(emptyList())
+    val missedCalls: StateFlow<List<MissedCall>> = _missedCalls.asStateFlow()
+    fun clearMissedCalls() { _missedCalls.value = emptyList() }
+
+    // true while the connection is weak / being re-built (shows a small "network weak" strip)
+    private val _netTrouble = MutableStateFlow(false)
+    val netTrouble: StateFlow<Boolean> = _netTrouble.asStateFlow()
+
+    // the other person is typing a message
+    private val _peerTyping = MutableStateFlow(false)
+    val peerTyping: StateFlow<Boolean> = _peerTyping.asStateFlow()
+    private var typingJob: Job? = null
+
+    // running file sends (so they can be cancelled / restarted)
+    private val sendJobs = java.util.concurrent.ConcurrentHashMap<String, Job>()
+    private val seenSent = mutableSetOf<String>()
+
+    // a call that was cut by a network change continues by itself after the re-pairing
+    private var callWasCaller = false
+    private var resumeType: CallType? = null
+    private var resumeCaller = false
+    private var resumeUntil = 0L
 
     private val _activeTransferProgress = MutableStateFlow<Float?>(null)
     val activeTransferProgress: StateFlow<Float?> = _activeTransferProgress.asStateFlow()
@@ -527,8 +552,12 @@ class P2pEngine(private val context: Context) {
             onMain {
                 if (stale()) return@onMain
                 when (newState) {
-                    PeerConnection.PeerConnectionState.CONNECTED -> disconnectCheck?.cancel()
+                    PeerConnection.PeerConnectionState.CONNECTED -> {
+                        disconnectCheck?.cancel()
+                        _netTrouble.value = false
+                    }
                     PeerConnection.PeerConnectionState.DISCONNECTED -> {
+                        _netTrouble.value = true
                         disconnectCheck?.cancel()
                         disconnectCheck = scope.launch {
                             delay(12_000)
@@ -586,6 +615,15 @@ class P2pEngine(private val context: Context) {
         handshakeTimeout?.cancel()
         _peerUsername.value = lastPeers.firstOrNull { it.deviceId == remoteDeviceId }?.name ?: "Peer Device"
         _connectionStatus.value = P2pConnectionStatus.PAIRED_UNLOCKED
+        _netTrouble.value = false
+        val rt = resumeType
+        if (rt != null && resumeCaller && System.currentTimeMillis() < resumeUntil) {
+            resumeType = null
+            scope.launch {
+                delay(1500)
+                startCall(rt)
+            }
+        }
         audioTonePlayer.playTone(587.33, 200)
         addSystemMessage("সরাসরি P2P কানেকশন চালু হয়েছে ✓  (Direct P2P connected)")
         sendControl("VIDEO_CAPS") { put("maxPixels", deviceMaxDecodePixels()) }
@@ -597,6 +635,13 @@ class P2pEngine(private val context: Context) {
     private fun connectionLost() {
         if (!active) return
         if (_connectionStatus.value == P2pConnectionStatus.UNPAIRED_LOCKED) return
+        _netTrouble.value = true
+        if (_callStatus.value == CallStatus.CONNECTED) {
+            // remember the call: after the automatic re-pairing it is started again (the caller redials)
+            resumeType = _callType.value
+            resumeCaller = callWasCaller
+            resumeUntil = System.currentTimeMillis() + 90_000L
+        }
         if (_callStatus.value != CallStatus.IDLE) endCall(reason = "Connection lost", isRemote = true)
         if (_connectionStatus.value == P2pConnectionStatus.PAIRED_UNLOCKED) {
             addSystemMessage("কানেকশন বিচ্ছিন্ন, আবার পেয়ারিং হচ্ছে… (Reconnecting)")
@@ -719,10 +764,47 @@ class P2pEngine(private val context: Context) {
                 "CALL_REJECT", "CALL_HANGUP" -> endCall(isRemote = true)
 
                 "CHAT_MSG" -> {
+                    val mid = json.optString("id", "").ifBlank { UUID.randomUUID().toString() }
                     _messages.update {
-                        it + ChatMessage(sender = _peerUsername.value, text = json.optString("text", ""))
+                        it + ChatMessage(id = mid, sender = _peerUsername.value, text = json.optString("text", ""), replyTo = json.optString("reply", ""))
                     }
+                    _peerTyping.value = false
+                    sendControl("MSG_ACK") { put("id", mid) }          // "delivered" tick on the other phone
                     AppNotifier.newMessage(appCtx, _peerUsername.value, _callStatus.value != CallStatus.IDLE)
+                }
+                "MSG_ACK" -> {
+                    val mid = json.optString("id")
+                    updateMessage(mid) { if (it.delivery < 1) it.copy(delivery = 1) else it }
+                }
+                "MSG_SEEN" -> {
+                    val arr = json.optJSONArray("ids")
+                    if (arr != null) for (i in 0 until arr.length()) {
+                        updateMessage(arr.optString(i)) { it.copy(delivery = 2) }
+                    }
+                }
+                "MSG_REACT" -> {
+                    val mid = json.optString("id")
+                    val em = json.optString("emoji", "")
+                    updateMessage(mid) { it.copy(reaction = em) }
+                }
+                "MSG_DELETE" -> {
+                    val mid = json.optString("id")
+                    _messages.update { l ->
+                        l.map {
+                            if (it.id == mid && it.sender != "me")
+                                it.copy(text = "", deleted = true, isMedia = false, mediaUri = null)
+                            else it
+                        }
+                    }
+                }
+                "TYPING" -> {
+                    val on = json.optBoolean("on", false)
+                    _peerTyping.value = on
+                    typingJob?.cancel()
+                    if (on) typingJob = scope.launch {
+                        delay(5000)
+                        _peerTyping.value = false
+                    }
                 }
                 "DISCONNECT_TRIGGER" -> {
                     val reason = json.optString("reason", "Peer triggered emergency disconnect")
@@ -748,6 +830,7 @@ class P2pEngine(private val context: Context) {
         if (_connectionStatus.value != P2pConnectionStatus.PAIRED_UNLOCKED) return
         if (_callStatus.value != CallStatus.IDLE) return
         _callType.value = type
+        callWasCaller = true
         _callStatus.value = CallStatus.RINGING_OUTGOING
         audioTonePlayer.startRinging()
         if (!sendControl("CALL_OFFER") { put("call_type", type.name) }) {
@@ -767,8 +850,15 @@ class P2pEngine(private val context: Context) {
         when (_callStatus.value) {
             CallStatus.IDLE -> {
                 _callType.value = type
+                callWasCaller = false
                 _callStatus.value = CallStatus.RINGING_INCOMING
-                audioTonePlayer.startIncomingRingtone()
+                if (resumeType != null && !resumeCaller && System.currentTimeMillis() < resumeUntil) {
+                    // the call that a network change had cut: it continues by itself, without ringing
+                    resumeType = null
+                    acceptIncomingCall()
+                } else {
+                    audioTonePlayer.startIncomingRingtone()
+                }
             }
             CallStatus.RINGING_OUTGOING -> {
                 // Both pressed "call" at the same moment: the smaller device id keeps being the caller.
@@ -824,12 +914,16 @@ class P2pEngine(private val context: Context) {
         if (callRecorder.isRecording.value) callRecorder.stopRecording(_peerUsername.value)
 
         if (!isRemote) {
+            resumeType = null   // I ended it myself: no automatic re-start
             sendControl(if (st == CallStatus.RINGING_INCOMING) "CALL_REJECT" else "CALL_HANGUP")
         }
         when (st) {
             CallStatus.RINGING_INCOMING -> {
                 addSystemMessage(if (isRemote) "📵 মিসড কল (Missed call)" else "📵 কল রিসিভ করা হয়নি (Call not received)")
-                if (isRemote) AppNotifier.missedCall(appCtx, _peerUsername.value)
+                if (isRemote) {
+                    _missedCalls.update { it + MissedCall(System.currentTimeMillis(), _callType.value == CallType.VIDEO) }
+                    AppNotifier.missedCall(appCtx, _peerUsername.value)
+                }
             }
             CallStatus.RINGING_OUTGOING ->
                 addSystemMessage(if (isRemote) "📵 অপর প্রান্ত কল রিসিভ করেনি (Call not answered)" else "কল বাতিল (Call cancelled)")
@@ -1405,15 +1499,51 @@ class P2pEngine(private val context: Context) {
         sensorsManager.stopSensors()
         _connectionStatus.value = P2pConnectionStatus.UNPAIRED_LOCKED
         _messages.value = emptyList()
+        seenSent.clear()
+        _missedCalls.value = emptyList()
+        _netTrouble.value = false
+        _peerTyping.value = false
+        resumeType = null
         audioTonePlayer.playDisconnectTone()
     }
 
     // ================================================================ CHAT
-    fun sendTextMessage(text: String) {
+    /** The other person is typing (called while the text box is not empty). */
+    fun sendTyping(on: Boolean) {
+        if (_connectionStatus.value == P2pConnectionStatus.PAIRED_UNLOCKED) sendControl("TYPING") { put("on", on) }
+    }
+
+    /** The Chat screen is open: tell the other phone that we have read his messages ("seen" ticks). */
+    fun markSeen() {
+        if (_connectionStatus.value != P2pConnectionStatus.PAIRED_UNLOCKED) return
+        val ids = _messages.value
+            .filter { it.sender != "me" && it.sender != "SYSTEM" && !it.isMedia && !it.deleted && it.id !in seenSent }
+            .map { it.id }
+        if (ids.isEmpty()) return
+        seenSent.addAll(ids)
+        sendControl("MSG_SEEN") { put("ids", org.json.JSONArray(ids)) }
+    }
+
+    /** Deletes one of MY messages on both phones. */
+    fun deleteMessage(id: String) {
+        val m = _messages.value.firstOrNull { it.id == id && it.sender == "me" } ?: return
+        _messages.update { l -> l.map { if (it.id == id) it.copy(text = "", deleted = true, isMedia = false, mediaUri = null) else it } }
+        sendControl("MSG_DELETE") { put("id", id) }
+    }
+
+    /** Put (or remove, emoji = "") a reaction on any text message; both phones show it. */
+    fun reactToMessage(id: String, emoji: String) {
+        if (_connectionStatus.value != P2pConnectionStatus.PAIRED_UNLOCKED) return
+        updateMessage(id) { it.copy(reaction = emoji) }
+        sendControl("MSG_REACT") { put("id", id); put("emoji", emoji) }
+    }
+
+    fun sendTextMessage(text: String, replyTo: String = "") {
         if (text.isBlank() || _connectionStatus.value != P2pConnectionStatus.PAIRED_UNLOCKED) return
         val clean = text.trim()
-        if (sendControl("CHAT_MSG") { put("text", clean) }) {
-            _messages.update { it + ChatMessage(sender = "me", text = clean) }
+        val mid = UUID.randomUUID().toString()
+        if (sendControl("CHAT_MSG") { put("id", mid); put("text", clean); put("reply", replyTo) }) {
+            _messages.update { it + ChatMessage(id = mid, sender = "me", text = clean, replyTo = replyTo) }
         } else {
             _latestAlert.tryEmit("মেসেজ পাঠানো যায়নি (Message not sent)")
         }
@@ -1451,7 +1581,7 @@ class P2pEngine(private val context: Context) {
         }
 
         val total = size
-        scope.launch(Dispatchers.IO) {
+        val sendJob = scope.launch(Dispatchers.IO) {
             try {
                 val input = appCtx.contentResolver.openInputStream(uri) ?: throw IOException("cannot open file")
                 _activeTransferStatus.value = "Sending: $fileName"
@@ -1496,14 +1626,57 @@ class P2pEngine(private val context: Context) {
                 _activeTransferStatus.value = "Transfer complete: $fileName"
                 audioTonePlayer.playTone(950.0, 150)
                 delay(1200)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                updateMessage(msgId) { it.copy(text = "Cancelled: $fileName", transferStatus = "CANCELLED") }
+                sendControl("FILE_CANCEL") { put("id", msgId) }
+                _activeTransferStatus.value = null
             } catch (e: Exception) {
-                updateMessage(msgId) { it.copy(text = "Failed: $fileName") }
+                updateMessage(msgId) { it.copy(text = "Failed: $fileName", transferStatus = "FAILED") }
                 _activeTransferStatus.value = "Transfer failed: ${e.message}"
                 delay(2000)
             } finally {
                 _activeTransferStatus.value = null
                 _activeTransferProgress.value = null
             }
+        }
+        sendJobs[msgId] = sendJob
+        sendJob.invokeOnCompletion { sendJobs.remove(msgId) }
+    }
+
+    /** X button: stops a running send (or a running receive) and tells the other phone. */
+    fun cancelTransfer(id: String) {
+        val j = sendJobs[id]
+        if (j != null) {
+            j.cancel()
+            return
+        }
+        scope.launch(fileIo) {
+            if (id == rxId) {
+                closeRx()
+                try { rxFile?.delete() } catch (_: Exception) {}
+                rxId = null
+                updateMessage(id) { it.copy(text = "Cancelled: ${it.mediaName}", transferStatus = "CANCELLED", mediaUri = null) }
+                sendControl("FILE_CANCEL") { put("id", id) }
+                _activeTransferStatus.value = null
+                _activeTransferProgress.value = null
+            }
+        }
+    }
+
+    /** Retry button: starts the same file again from the beginning (also while it is still slow). */
+    fun retryTransfer(id: String) {
+        val m = _messages.value.firstOrNull { it.id == id && it.sender == "me" && it.isMedia } ?: return
+        val uriStr = m.mediaUri ?: return
+        val name = m.mediaName ?: "file"
+        val mime = m.mediaType ?: "application/octet-stream"
+        val size = m.mediaSize
+        scope.launch {
+            sendJobs[id]?.let {
+                it.cancel()
+                it.join()
+            }
+            _messages.update { l -> l.filterNot { it.id == id } }
+            sendMediaFile(Uri.parse(uriStr), mime, name, size)
         }
     }
 
@@ -1543,6 +1716,17 @@ class P2pEngine(private val context: Context) {
                     _activeTransferStatus.value = "Receiving: $rxName"
                     _activeTransferProgress.value = 0f
                     AppNotifier.newMessage(appCtx, _peerUsername.value, _callStatus.value != CallStatus.IDLE)
+                }
+                "FILE_CANCEL" -> {
+                    val cid = json.optString("id")
+                    if (cid == rxId) {
+                        closeRx()
+                        try { rxFile?.delete() } catch (_: Exception) {}
+                        rxId = null
+                        updateMessage(cid) { it.copy(text = "Cancelled: ${it.mediaName}", transferStatus = "CANCELLED", mediaUri = null) }
+                        _activeTransferStatus.value = null
+                        _activeTransferProgress.value = null
+                    }
                 }
                 "FILE_ACK" -> {
                     fileAcks.tryEmit(json.optString("id"))
