@@ -29,6 +29,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.PauseCircle
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayCircle
@@ -166,6 +168,22 @@ fun ChatAndMediaScreen(
 
     var messageText by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
+
+    // VOICE MESSAGE: tap the microphone to start, tap Send to send (or X to throw it away)
+    val recorder = remember { com.example.service.VoiceRecorder(context) }
+    var recording by remember { mutableStateOf(false) }
+    var recSeconds by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    val chatCallStatus by p2pEngine.callStatus.collectAsState()
+    LaunchedEffect(recording) {
+        recSeconds = 0
+        while (recording) {
+            kotlinx.coroutines.delay(1000)
+            recSeconds++
+        }
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { recorder.cancel() }
+    }
 
     // Scroll to latest message
     LaunchedEffect(messages.size) {
@@ -393,6 +411,87 @@ fun ChatAndMediaScreen(
                 )
             }
 
+            if (!recording) {
+                // Microphone button (not while a call is running: the microphone is busy then)
+                IconButton(
+                    onClick = {
+                        if (recorder.start()) recording = true
+                        else Toast.makeText(context, "🎤 ✗", Toast.LENGTH_SHORT).show()
+                    },
+                    enabled = isPaired && chatCallStatus == com.example.model.CallStatus.IDLE,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("voice_record_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Mic,
+                        contentDescription = "Voice message",
+                        tint = if (isPaired && chatCallStatus == com.example.model.CallStatus.IDLE) EmeraldGreen else TextMuted,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+            }
+
+            if (recording) {
+                // recording bar: red dot + timer, X = cancel, arrow = send
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(DarkSurfaceElevated)
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(12.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFFFF3B30))
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = String.format(Locale.US, "%d:%02d", recSeconds / 60, recSeconds % 60),
+                        color = Color.White,
+                        fontSize = 15.sp,
+                        fontFamily = FontFamily.Monospace,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(
+                        onClick = {
+                            recorder.cancel()
+                            recording = false
+                        },
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Cancel",
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            recording = false
+                            val f = recorder.stop()
+                            if (f != null) {
+                                p2pEngine.sendMediaFile(Uri.fromFile(f), "audio/mp4", f.name, f.length())
+                            }
+                        },
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(EmeraldGreen)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Send,
+                            contentDescription = "Send voice message",
+                            tint = Color.Black,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+            } else {
             Spacer(modifier = Modifier.width(4.dp))
 
             // Text message input
@@ -457,6 +556,7 @@ fun ChatAndMediaScreen(
                     tint = if (isPaired && messageText.isNotBlank()) Color.Black else TextMuted,
                     modifier = Modifier.size(22.dp)
                 )
+            }
             }
         }
     }
@@ -571,6 +671,8 @@ fun ChatMessageItem(
                                     .heightIn(min = 120.dp, max = 360.dp)
                                     .clickable(enabled = ready) { onOpenImage(msg) }
                             )
+                        } else if (msg.mediaType?.startsWith("audio") == true) {
+                            VoicePlayer(uri = msg.mediaUri, ready = ready)
                         } else {
                             Box(
                                 modifier = Modifier
@@ -836,5 +938,83 @@ private fun PhotoViewerDialog(
                 )
             }
         }
+    }
+}
+
+
+/** Play / pause button for a received or sent voice message (any audio file). */
+@Composable
+private fun VoicePlayer(uri: String?, ready: Boolean) {
+    val ctx = LocalContext.current
+    var player by remember { mutableStateOf<android.media.MediaPlayer?>(null) }
+    var playing by remember { mutableStateOf(false) }
+    var progress by remember { mutableStateOf(0f) }
+
+    androidx.compose.runtime.DisposableEffect(uri) {
+        onDispose {
+            try { player?.release() } catch (_: Exception) {}
+            player = null
+        }
+    }
+    LaunchedEffect(playing) {
+        while (playing) {
+            val p = player
+            if (p != null && p.duration > 0) progress = p.currentPosition.toFloat() / p.duration.toFloat()
+            kotlinx.coroutines.delay(200)
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(90.dp)
+            .padding(horizontal = 14.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Icon(
+            imageVector = if (playing) Icons.Default.PauseCircle else Icons.Default.PlayCircle,
+            contentDescription = "Play",
+            tint = if (ready) EmeraldGreen else TextMuted,
+            modifier = Modifier
+                .size(44.dp)
+                .clickable(enabled = ready && uri != null) {
+                    try {
+                        val cur = player
+                        if (cur != null && playing) {
+                            cur.pause()
+                            playing = false
+                        } else if (cur != null) {
+                            cur.start()
+                            playing = true
+                        } else {
+                            val mp = android.media.MediaPlayer()
+                            mp.setDataSource(ctx, Uri.parse(uri))
+                            mp.setOnCompletionListener {
+                                playing = false
+                                progress = 0f
+                                try { it.release() } catch (_: Exception) {}
+                                player = null
+                            }
+                            mp.prepare()
+                            mp.start()
+                            player = mp
+                            playing = true
+                        }
+                    } catch (_: Exception) {
+                        playing = false
+                        player = null
+                    }
+                }
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        androidx.compose.material3.LinearProgressIndicator(
+            progress = { progress },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(3.dp),
+            color = EmeraldGreen,
+            trackColor = Color.White.copy(alpha = 0.15f)
+        )
     }
 }
