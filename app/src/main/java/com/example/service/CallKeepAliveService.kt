@@ -105,8 +105,10 @@ class CallKeepAliveService : Service() {
     private fun granted(p: String) =
         ContextCompat.checkSelfPermission(this, p) == PackageManager.PERMISSION_GRANTED
 
-    private fun isBengali() = getSharedPreferences("kavach_prefs", Context.MODE_PRIVATE)
-        .getString("lang_code", "en") == "bn"
+    private fun lang() = getSharedPreferences("kavach_prefs", Context.MODE_PRIVATE)
+        .getString("lang_code", "en") ?: "en"
+
+    private fun tr(i: Int) = NotifText.get(lang(), i)
 
     private fun createChannels() {
         if (Build.VERSION.SDK_INT >= 26) {
@@ -146,7 +148,6 @@ class CallKeepAliveService : Service() {
     /** The permanent notification, built from the CURRENT engine state. */
     private fun buildOngoingNotification(): Notification {
         createChannels()
-        val bn = isBengali()
         val e = EngineHolder.peek()
         val conn = e?.connectionStatus?.value ?: P2pConnectionStatus.PAIRING_HANDSHAKE
         val call = e?.callStatus?.value ?: CallStatus.IDLE
@@ -155,12 +156,11 @@ class CallKeepAliveService : Service() {
 
         val text = when {
             call == CallStatus.CONNECTED ->
-                if (video) (if (bn) "ভিডিও কল চলছে" else "Video call in progress")
-                else (if (bn) "অডিও কল চলছে" else "Audio call in progress")
-            call == CallStatus.RINGING_OUTGOING -> if (bn) "কল করা হচ্ছে…" else "Calling…"
-            call == CallStatus.RINGING_INCOMING -> if (bn) "ইনকামিং কল" else "Incoming call"
-            conn == P2pConnectionStatus.PAIRED_UNLOCKED -> if (bn) "সংযুক্ত" else "Connected"
-            else -> if (bn) "অন্য ডিভাইসের অপেক্ষায়…" else "Waiting for the other device…"
+                if (video) tr(NotifText.VIDEO_ON) else tr(NotifText.AUDIO_ON)
+            call == CallStatus.RINGING_OUTGOING -> tr(NotifText.CALLING)
+            call == CallStatus.RINGING_INCOMING -> tr(NotifText.INCOMING)
+            conn == P2pConnectionStatus.PAIRED_UNLOCKED -> tr(NotifText.CONNECTED)
+            else -> tr(NotifText.WAITING)
         }
 
         val inCall = call == CallStatus.CONNECTED || call == CallStatus.RINGING_OUTGOING ||
@@ -193,7 +193,7 @@ class CallKeepAliveService : Service() {
             if (inCall && !video) View.VISIBLE else View.GONE
         )
         rv.setViewVisibility(com.example.R.id.n_end, if (inCall) View.VISIBLE else View.GONE)
-        rv.setTextViewText(com.example.R.id.n_disconnect, if (bn) "বিচ্ছিন্ন করুন" else "Disconnect")
+        rv.setTextViewText(com.example.R.id.n_disconnect, tr(NotifText.DISCONNECT))
         rv.setOnClickPendingIntent(com.example.R.id.n_speaker, serviceIntent(5, ACTION_SPEAKER))
         rv.setOnClickPendingIntent(com.example.R.id.n_end, serviceIntent(2, ACTION_END_CALL))
         rv.setOnClickPendingIntent(com.example.R.id.n_disconnect, serviceIntent(1, ACTION_DISCONNECT))
@@ -215,12 +215,11 @@ class CallKeepAliveService : Service() {
     /** High-priority "incoming call" notification (full-screen on the lock screen). */
     private fun buildIncomingNotification(): Notification {
         createChannels()
-        val bn = isBengali()
         val e = EngineHolder.peek()
         val video = e?.callType?.value == CallType.VIDEO
         val who = e?.peerUsername?.value ?: "Kavach P2P"
-        val title = if (bn) "ইনকামিং কল" else "Incoming call"
-        val kind = if (video) (if (bn) "ভিডিও কল" else "Video call") else (if (bn) "অডিও কল" else "Audio call")
+        val title = tr(NotifText.INCOMING)
+        val kind = if (video) tr(NotifText.VIDEO) else tr(NotifText.AUDIO)
         val full = activityIntent(4, incoming = true, answer = false)
         return NotificationCompat.Builder(this, CHANNEL_INCOMING)
             .setSmallIcon(android.R.drawable.stat_sys_phone_call)
@@ -236,12 +235,12 @@ class CallKeepAliveService : Service() {
             .setFullScreenIntent(full, true)
             .addAction(
                 android.R.drawable.ic_menu_close_clear_cancel,
-                if (bn) "কেটে দিন" else "Decline",
+                tr(NotifText.DECLINE),
                 serviceIntent(2, ACTION_END_CALL)
             )
             .addAction(
                 android.R.drawable.ic_menu_call,
-                if (bn) "রিসিভ (আনলক করে)" else "Answer (unlock)",
+                tr(NotifText.ANSWER),
                 activityIntent(3, incoming = true, answer = true)
             )
             .build()
