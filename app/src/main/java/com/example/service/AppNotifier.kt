@@ -1,134 +1,154 @@
 package com.example.service
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.app.NotificationCompat
+import com.example.MainActivity
+
+/** Is the app on the screen right now? Is it shown as the small floating (picture-in-picture) window? */
+object AppState {
+    @Volatile var visible = false
+    var inPip by mutableStateOf(false)
+}
+
 /**
- * Notification texts in all 11 app languages (the notification is drawn by Android, outside the
- * app screens, so it needs its own small translation table).
- * Order of the texts in every row:
- *  0 video call in progress | 1 audio call in progress | 2 calling | 3 incoming call | 4 connected
- *  5 waiting for the other device | 6 disconnect | 7 decline | 8 answer (unlock)
- *  9 video call | 10 audio call
+ * Missed calls and new messages while the app is NOT on the screen.
+ * One notification that shows the COUNTS ("Missed calls: 2 • New messages: 5"), also on the lock screen.
+ * The message text itself is never shown there. The notification sound is the phone's own
+ * notification sound, so silent / vibrate mode and Do Not Disturb are respected by Android.
  */
-object NotifText {
-    const val VIDEO_ON = 0
-    const val AUDIO_ON = 1
-    const val CALLING = 2
-    const val INCOMING = 3
-    const val CONNECTED = 4
-    const val WAITING = 5
-    const val DISCONNECT = 6
-    const val DECLINE = 7
-    const val ANSWER = 8
-    const val VIDEO = 9
-    const val AUDIO = 10
+object AppNotifier {
+    private const val CHANNEL = "kavach_alerts_v2"
+    private const val ID_SUMMARY = 4720
+    private var missed = 0
+    private var messages = 0
+    private var peer = ""
 
-    private val table: Map<String, List<String>> = mapOf(
-        "en" to listOf("Video call in progress", "Audio call in progress", "Calling…", "Incoming call",
-            "Connected", "Waiting for the other device…", "Disconnect", "Decline", "Answer (unlock)",
-            "Video call", "Audio call"),
-        "hi" to listOf("वीडियो कॉल चल रही है", "ऑडियो कॉल चल रही है", "कॉल कर रहे हैं…", "इनकमिंग कॉल",
-            "जुड़ा हुआ", "दूसरे डिवाइस का इंतज़ार…", "डिस्कनेक्ट करें", "काटें", "उठाएँ (अनलॉक करके)",
-            "वीडियो कॉल", "ऑडियो कॉल"),
-        "bn" to listOf("ভিডিও কল চলছে", "অডিও কল চলছে", "কল করা হচ্ছে…", "ইনকামিং কল",
-            "সংযুক্ত", "অন্য ডিভাইসের অপেক্ষায়…", "বিচ্ছিন্ন করুন", "কেটে দিন", "রিসিভ (আনলক করে)",
-            "ভিডিও কল", "অডিও কল"),
-        "te" to listOf("వీడియో కాల్ జరుగుతోంది", "ఆడియో కాల్ జరుగుతోంది", "కాల్ చేస్తోంది…", "ఇన్‌కమింగ్ కాల్",
-            "కనెక్ట్ అయింది", "మరో పరికరం కోసం వేచి ఉంది…", "డిస్‌కనెక్ట్ చేయండి", "తిరస్కరించండి",
-            "సమాధానం (అన్‌లాక్ చేసి)", "వీడియో కాల్", "ఆడియో కాల్"),
-        "ta" to listOf("வீடியோ அழைப்பு நடைபெறுகிறது", "ஆடியோ அழைப்பு நடைபெறுகிறது", "அழைக்கிறது…",
-            "உள்வரும் அழைப்பு", "இணைக்கப்பட்டது", "மற்ற சாதனத்திற்காகக் காத்திருக்கிறது…", "துண்டிக்கவும்",
-            "நிராகரி", "பதிலளி (திறந்து)", "வீடியோ அழைப்பு", "ஆடியோ அழைப்பு"),
-        "mr" to listOf("व्हिडिओ कॉल सुरू आहे", "ऑडिओ कॉल सुरू आहे", "कॉल करत आहे…", "इनकमिंग कॉल",
-            "कनेक्ट झाले", "दुसऱ्या डिव्हाइसची प्रतीक्षा…", "डिस्कनेक्ट करा", "नाकारा", "उचला (अनलॉक करून)",
-            "व्हिडिओ कॉल", "ऑडिओ कॉल"),
-        "gu" to listOf("વિડિયો કૉલ ચાલુ છે", "ઑડિયો કૉલ ચાલુ છે", "કૉલ કરી રહ્યા છીએ…", "ઇનકમિંગ કૉલ",
-            "જોડાયેલ", "બીજા ડિવાઇસની રાહ જોઈ રહ્યા છીએ…", "ડિસ્કનેક્ટ કરો", "કાપી નાખો", "ઉપાડો (અનલૉક કરીને)",
-            "વિડિયો કૉલ", "ઑડિયો કૉલ"),
-        "kn" to listOf("ವೀಡಿಯೊ ಕರೆ ನಡೆಯುತ್ತಿದೆ", "ಆಡಿಯೊ ಕರೆ ನಡೆಯುತ್ತಿದೆ", "ಕರೆ ಮಾಡಲಾಗುತ್ತಿದೆ…", "ಒಳಬರುವ ಕರೆ",
-            "ಸಂಪರ್ಕಗೊಂಡಿದೆ", "ಇನ್ನೊಂದು ಸಾಧನಕ್ಕಾಗಿ ಕಾಯಲಾಗುತ್ತಿದೆ…", "ಸಂಪರ್ಕ ಕಡಿತಗೊಳಿಸಿ", "ನಿರಾಕರಿಸಿ",
-            "ಉತ್ತರಿಸಿ (ಅನ್‌ಲಾಕ್ ಮಾಡಿ)", "ವೀಡಿಯೊ ಕರೆ", "ಆಡಿಯೊ ಕರೆ"),
-        "ml" to listOf("വീഡിയോ കോൾ നടക്കുന്നു", "ഓഡിയോ കോൾ നടക്കുന്നു", "വിളിക്കുന്നു…", "ഇൻകമിംഗ് കോൾ",
-            "ബന്ധിപ്പിച്ചു", "മറ്റേ ഉപകരണത്തിനായി കാത്തിരിക്കുന്നു…", "വിച്ഛേദിക്കുക", "നിരസിക്കുക",
-            "എടുക്കുക (അൺലോക്ക് ചെയ്ത്)", "വീഡിയോ കോൾ", "ഓഡിയോ കോൾ"),
-        "pa" to listOf("ਵੀਡੀਓ ਕਾਲ ਚੱਲ ਰਹੀ ਹੈ", "ਆਡੀਓ ਕਾਲ ਚੱਲ ਰਹੀ ਹੈ", "ਕਾਲ ਕਰ ਰਹੇ ਹਾਂ…", "ਇਨਕਮਿੰਗ ਕਾਲ",
-            "ਜੁੜਿਆ ਹੋਇਆ", "ਦੂਜੇ ਡਿਵਾਈਸ ਦੀ ਉਡੀਕ…", "ਡਿਸਕਨੈਕਟ ਕਰੋ", "ਕੱਟੋ", "ਚੁੱਕੋ (ਅਨਲੌਕ ਕਰਕੇ)",
-            "ਵੀਡੀਓ ਕਾਲ", "ਆਡੀਓ ਕਾਲ"),
-        "or" to listOf("ଭିଡିଓ କଲ୍ ଚାଲିଛି", "ଅଡିଓ କଲ୍ ଚାଲିଛି", "କଲ୍ କରାଯାଉଛି…", "ଇନକମିଂ କଲ୍",
-            "ସଂଯୁକ୍ତ", "ଅନ୍ୟ ଡିଭାଇସ୍ ପାଇଁ ଅପେକ୍ଷା…", "ବିଚ୍ଛିନ୍ନ କରନ୍ତୁ", "କାଟି ଦିଅନ୍ତୁ", "ଉଠାନ୍ତୁ (ଅନଲକ୍ କରି)",
-            "ଭିଡିଓ କଲ୍", "ଅଡିଓ କଲ୍")
+    private fun lang(ctx: Context) = ctx.getSharedPreferences("kavach_prefs", Context.MODE_PRIVATE)
+        .getString("lang_code", "en") ?: "en"
+
+    private fun open(ctx: Context): PendingIntent {
+        val i = Intent(ctx, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        return PendingIntent.getActivity(ctx, 20, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    }
+
+    @Synchronized
+    private fun postSummary(ctx: Context) {
+        try {
+            val l = lang(ctx)
+            val parts = ArrayList<String>()
+            if (missed > 0) parts.add(String.format(NotifText.getMore(l, NotifText.MISSED_N), missed))
+            if (messages > 0) parts.add(String.format(NotifText.getMore(l, NotifText.MSG_N), messages))
+            val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (Build.VERSION.SDK_INT >= 26) {
+                nm.createNotificationChannel(
+                    NotificationChannel(CHANNEL, "Kavach messages and missed calls", NotificationManager.IMPORTANCE_HIGH).apply {
+                        lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                    }
+                )
+            }
+            val n = NotificationCompat.Builder(ctx, CHANNEL)
+                .setSmallIcon(if (missed > 0 && messages == 0) android.R.drawable.sym_call_missed else android.R.drawable.stat_notify_chat)
+                .setContentTitle(if (peer.isNotEmpty()) peer else "Kavach P2P")
+                .setContentText(parts.joinToString(" • "))
+                .setNumber(missed + messages)
+                .setCategory(if (messages > 0) NotificationCompat.CATEGORY_MESSAGE else NotificationCompat.CATEGORY_MISSED_CALL)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)   // only the counts, never the message text
+                .setAutoCancel(true)
+                .setContentIntent(open(ctx))
+                .build()
+            nm.notify(ID_SUMMARY, n)
+        } catch (_: Throwable) {
+        }
+    }
+
+    /** The phone's own notification sound (silent when the phone is silent / in Do Not Disturb). */
+    fun playMessageSound(ctx: Context) {
+        try {
+            val am = ctx.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+            if (am.ringerMode != android.media.AudioManager.RINGER_MODE_NORMAL) return
+            val uri = android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION)
+            val r = android.media.RingtoneManager.getRingtone(ctx, uri) ?: return
+            r.setAudioAttributes(
+                android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+            )
+            r.play()
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun missedCall(ctx: Context, who: String) {
+        if (AppState.visible) return
+        synchronized(this) { missed++; peer = who }
+        postSummary(ctx)
+    }
+
+    fun newMessage(ctx: Context, who: String, inCall: Boolean) {
+        if (AppState.visible) {
+            if (!inCall) playMessageSound(ctx)
+            return
+        }
+        synchronized(this) { messages++; peer = who }
+        postSummary(ctx)
+    }
+
+    /** Called when the app comes to the screen: the person has now seen everything. */
+    @Synchronized
+    fun clear(ctx: Context) {
+        missed = 0
+        messages = 0
+        try {
+            (ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(ID_SUMMARY)
+        } catch (_: Throwable) {
+        }
+    }
+}
+
+/** Opens the phone maker's own "Auto-start" page (Xiaomi, Samsung, Oppo, Vivo ...), if the phone has one. */
+object AutoStartHelper {
+    private val targets = listOf(
+        "xiaomi" to ComponentName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"),
+        "redmi" to ComponentName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"),
+        "poco" to ComponentName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"),
+        "samsung" to ComponentName("com.samsung.android.lool", "com.samsung.android.sm.ui.battery.BatteryActivity"),
+        "oppo" to ComponentName("com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity"),
+        "realme" to ComponentName("com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity"),
+        "vivo" to ComponentName("com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartUpManagerActivity"),
+        "iqoo" to ComponentName("com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartUpManagerActivity"),
+        "huawei" to ComponentName("com.huawei.systemmanager", "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity"),
+        "honor" to ComponentName("com.huawei.systemmanager", "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity"),
+        "oneplus" to ComponentName("com.oneplus.security", "com.oneplus.security.chainlaunch.view.ChainLaunchAppListActivity")
     )
 
+    private fun target(): ComponentName? {
+        val maker = Build.MANUFACTURER.lowercase()
+        return targets.firstOrNull { maker.contains(it.first) }?.second
+    }
 
-    // Extra texts: 0 missed call | 1 new message | 2 auto-start title | 3 auto-start text |
-    //              4 open settings | 5 later
-    const val MISSED = 0
-    const val NEW_MSG = 1
-    const val AUTO_TITLE = 2
-    const val AUTO_BODY = 3
-    const val AUTO_OPEN = 4
-    const val AUTO_LATER = 5
+    /** True only on phones that have such a page (a Motorola / Pixel phone has none). */
+    fun isNeeded(): Boolean = target() != null
 
-    private val extra: Map<String, List<String>> = mapOf(
-        "en" to listOf("Missed call", "New message", "Keep calls working",
-            "To receive calls while the app is in the background, allow “Auto-start” for Kavach P2P on the next screen.",
-            "Open settings", "Later"),
-        "hi" to listOf("मिस्ड कॉल", "नया संदेश", "कॉल चालू रखें",
-            "ऐप बैकग्राउंड में हो तब भी कॉल पाने के लिए अगली स्क्रीन में Kavach P2P के लिए “ऑटो-स्टार्ट” की अनुमति दें।",
-            "सेटिंग खोलें", "बाद में"),
-        "bn" to listOf("মিসড কল", "নতুন মেসেজ", "কল চালু রাখুন",
-            "অ্যাপ ব্যাকগ্রাউন্ডে থাকলেও কল পেতে পরের স্ক্রিনে Kavach P2P-এর জন্য “অটোস্টার্ট” অনুমতি দিন।",
-            "সেটিংস খুলুন", "পরে"),
-        "te" to listOf("మిస్డ్ కాల్", "కొత్త సందేశం", "కాల్స్ పనిచేయనివ్వండి",
-            "యాప్ బ్యాక్‌గ్రౌండ్‌లో ఉన్నా కాల్స్ రావడానికి, తదుపరి స్క్రీన్‌లో Kavach P2P కోసం “ఆటో-స్టార్ట్” అనుమతించండి.",
-            "సెట్టింగ్స్ తెరవండి", "తర్వాత"),
-        "ta" to listOf("தவறிய அழைப்பு", "புதிய செய்தி", "அழைப்புகள் வேலை செய்ய",
-            "பயன்பாடு பின்னணியில் இருக்கும்போதும் அழைப்புகள் வர, அடுத்த திரையில் Kavach P2P-க்கு “தானியங்கி தொடக்கம்” அனுமதியுங்கள்.",
-            "அமைப்புகளைத் திற", "பின்னர்"),
-        "mr" to listOf("मिस्ड कॉल", "नवीन संदेश", "कॉल सुरू ठेवा",
-            "अ‍ॅप बॅकग्राउंडमध्ये असतानाही कॉल येण्यासाठी पुढील स्क्रीनवर Kavach P2P साठी “ऑटो-स्टार्ट” परवानगी द्या.",
-            "सेटिंग्ज उघडा", "नंतर"),
-        "gu" to listOf("મિસ્ડ કૉલ", "નવો સંદેશ", "કૉલ ચાલુ રાખો",
-            "ઍપ બૅકગ્રાઉન્ડમાં હોય ત્યારે પણ કૉલ મેળવવા, આગલી સ્ક્રીન પર Kavach P2P માટે “ઑટો-સ્ટાર્ટ” મંજૂરી આપો.",
-            "સેટિંગ્સ ખોલો", "પછી"),
-        "kn" to listOf("ಮಿಸ್ಡ್ ಕಾಲ್", "ಹೊಸ ಸಂದೇಶ", "ಕರೆಗಳು ಕೆಲಸ ಮಾಡಲಿ",
-            "ಆ್ಯಪ್ ಹಿನ್ನೆಲೆಯಲ್ಲಿದ್ದರೂ ಕರೆಗಳು ಬರಲು, ಮುಂದಿನ ಪರದೆಯಲ್ಲಿ Kavach P2P ಗೆ “ಆಟೋ-ಸ್ಟಾರ್ಟ್” ಅನುಮತಿಸಿ.",
-            "ಸೆಟ್ಟಿಂಗ್‌ಗಳನ್ನು ತೆರೆಯಿರಿ", "ನಂತರ"),
-        "ml" to listOf("മിസ്ഡ് കോൾ", "പുതിയ സന്ദേശം", "കോളുകൾ പ്രവർത്തിക്കാൻ",
-            "ആപ്പ് പശ്ചാത്തലത്തിലായിരിക്കുമ്പോഴും കോളുകൾ ലഭിക്കാൻ, അടുത്ത സ്ക്രീനിൽ Kavach P2P-ന് “ഓട്ടോ-സ്റ്റാർട്ട്” അനുവദിക്കുക.",
-            "ക്രമീകരണങ്ങൾ തുറക്കുക", "പിന്നീട്"),
-        "pa" to listOf("ਮਿਸ ਕਾਲ", "ਨਵਾਂ ਸੁਨੇਹਾ", "ਕਾਲਾਂ ਚਾਲੂ ਰੱਖੋ",
-            "ਐਪ ਬੈਕਗ੍ਰਾਊਂਡ ਵਿੱਚ ਹੋਣ ਤੇ ਵੀ ਕਾਲਾਂ ਲਈ, ਅਗਲੀ ਸਕ੍ਰੀਨ ਤੇ Kavach P2P ਲਈ “ਆਟੋ-ਸਟਾਰਟ” ਦੀ ਇਜਾਜ਼ਤ ਦਿਓ।",
-            "ਸੈਟਿੰਗਾਂ ਖੋਲ੍ਹੋ", "ਬਾਅਦ ਵਿੱਚ"),
-        "or" to listOf("ମିସ୍ଡ୍ କଲ୍", "ନୂଆ ମେସେଜ୍", "କଲ୍ ଚାଲୁ ରଖନ୍ତୁ",
-            "ଆପ୍ ବ୍ୟାକଗ୍ରାଉଣ୍ଡରେ ଥିଲେ ମଧ୍ୟ କଲ୍ ପାଇବାକୁ, ପରବର୍ତ୍ତୀ ସ୍କ୍ରିନରେ Kavach P2P ପାଇଁ “ଅଟୋ-ଷ୍ଟାର୍ଟ” ଅନୁମତି ଦିଅନ୍ତୁ।",
-            "ସେଟିଂସ୍ ଖୋଲନ୍ତୁ", "ପରେ")
-    )
-
-
-    // More texts: 0 reply | 1 "Missed calls: %d" | 2 "New messages: %d"
-    const val REPLY = 0
-    const val MISSED_N = 1
-    const val MSG_N = 2
-
-    private val more: Map<String, List<String>> = mapOf(
-        "en" to listOf("Reply", "Missed calls: %d", "New messages: %d"),
-        "hi" to listOf("जवाब दें", "मिस्ड कॉल: %d", "नए संदेश: %d"),
-        "bn" to listOf("উত্তর দিন", "মিসড কল: %d", "নতুন মেসেজ: %d"),
-        "te" to listOf("సమాధానం", "మిస్డ్ కాల్స్: %d", "కొత్త సందేశాలు: %d"),
-        "ta" to listOf("பதில்", "தவறிய அழைப்புகள்: %d", "புதிய செய்திகள்: %d"),
-        "mr" to listOf("उत्तर द्या", "मिस्ड कॉल: %d", "नवीन संदेश: %d"),
-        "gu" to listOf("જવાબ આપો", "મિસ્ડ કૉલ: %d", "નવા સંદેશ: %d"),
-        "kn" to listOf("ಉತ್ತರಿಸಿ", "ಮಿಸ್ಡ್ ಕಾಲ್‌ಗಳು: %d", "ಹೊಸ ಸಂದೇಶಗಳು: %d"),
-        "ml" to listOf("മറുപടി", "മിസ്ഡ് കോളുകൾ: %d", "പുതിയ സന്ദേശങ്ങൾ: %d"),
-        "pa" to listOf("ਜਵਾਬ ਦਿਓ", "ਮਿਸ ਕਾਲਾਂ: %d", "ਨਵੇਂ ਸੁਨੇਹੇ: %d"),
-        "or" to listOf("ଉତ୍ତର ଦିଅନ୍ତୁ", "ମିସ୍ଡ୍ କଲ୍: %d", "ନୂଆ ମେସେଜ୍: %d")
-    )
-
-    fun getMore(lang: String, index: Int): String =
-        (more[lang] ?: more.getValue("en")).getOrElse(index) { more.getValue("en")[index] }
-
-    fun getExtra(lang: String, index: Int): String =
-        (extra[lang] ?: extra.getValue("en")).getOrElse(index) { extra.getValue("en")[index] }
-
-    fun get(lang: String, index: Int): String =
-        (table[lang] ?: table.getValue("en")).getOrElse(index) { table.getValue("en")[index] }
+    fun open(ctx: Context): Boolean {
+        val c = target() ?: return false
+        return try {
+            ctx.startActivity(Intent().setComponent(c).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
 }
