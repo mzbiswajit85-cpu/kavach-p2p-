@@ -103,6 +103,13 @@ import com.example.ui.theme.NeonRedBright
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextSecondary
 import java.io.File
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import com.example.service.NotifText
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -168,6 +175,25 @@ fun ChatAndMediaScreen(
 
     var messageText by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
+    var replyingTo by remember { mutableStateOf<ChatMessage?>(null) }
+    val peerTyping by p2pEngine.peerTyping.collectAsState()
+    val lc = currentLanguage.code
+
+    // the Chat screen is open: tell the other phone his messages were seen (blue ticks)
+    LaunchedEffect(messages, isPaired) {
+        if (isPaired) p2pEngine.markSeen()
+    }
+    // "typing..." on the other phone while my text box is not empty
+    LaunchedEffect(messageText.isNotBlank(), isPaired) {
+        if (isPaired && messageText.isNotBlank()) {
+            while (true) {
+                p2pEngine.sendTyping(true)
+                kotlinx.coroutines.delay(3000)
+            }
+        } else if (isPaired) {
+            p2pEngine.sendTyping(false)
+        }
+    }
 
     // VOICE MESSAGE: tap the microphone to start, tap Send to send (or X to throw it away)
     val recorder = remember { com.example.service.VoiceRecorder(context) }
@@ -379,7 +405,12 @@ fun ChatAndMediaScreen(
                     msg = msg,
                     currentLanguage = currentLanguage,
                     onSave = saveMedia,
-                    onOpenImage = { viewerMsg = it }
+                    onOpenImage = { viewerMsg = it },
+                    onCancel = { p2pEngine.cancelTransfer(it.id) },
+                    onRetry = { p2pEngine.retryTransfer(it.id) },
+                    onDelete = { p2pEngine.deleteMessage(it.id) },
+                    onReact = { m, e -> p2pEngine.reactToMessage(m.id, e) },
+                    onReply = { replyingTo = it }
                 )
             }
         }
@@ -387,6 +418,42 @@ fun ChatAndMediaScreen(
         Spacer(modifier = Modifier.height(8.dp))
 
         if (!kbOk) com.example.service.KeyboardBlockedNotice(currentLanguage)
+
+        if (peerTyping) {
+            Text(
+                text = "$peerName " + NotifText.getMore(lc, NotifText.TYPING),
+                color = EmeraldGreen,
+                fontSize = 12.sp,
+                modifier = Modifier.padding(start = 12.dp, bottom = 4.dp)
+            )
+        }
+        replyingTo?.let { r ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 6.dp)
+                    .background(Color(0xFF16161C), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "↩ " + quoteOf(r),
+                    color = TextSecondary,
+                    fontSize = 12.sp,
+                    maxLines = 2,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = "Cancel reply",
+                    tint = TextMuted,
+                    modifier = Modifier
+                        .size(20.dp)
+                        .clickable { replyingTo = null }
+                )
+            }
+        }
 
         // Input Row
         Row(
@@ -523,8 +590,9 @@ fun ChatAndMediaScreen(
                 keyboardActions = KeyboardActions(
                     onSend = {
                         if (messageText.isNotBlank()) {
-                            p2pEngine.sendTextMessage(messageText)
+                            p2pEngine.sendTextMessage(messageText, replyingTo?.let { quoteOf(it) } ?: "")
                             messageText = ""
+                            replyingTo = null
                         }
                     }
                 ),
@@ -539,8 +607,9 @@ fun ChatAndMediaScreen(
             IconButton(
                 onClick = {
                     if (messageText.isNotBlank()) {
-                        p2pEngine.sendTextMessage(messageText)
+                        p2pEngine.sendTextMessage(messageText, replyingTo?.let { quoteOf(it) } ?: "")
                         messageText = ""
+                        replyingTo = null
                     }
                 },
                 enabled = isPaired && kbOk && messageText.isNotBlank(),
@@ -563,12 +632,20 @@ fun ChatAndMediaScreen(
 }
 
 @Composable
+@OptIn(ExperimentalFoundationApi::class)
 fun ChatMessageItem(
     msg: ChatMessage,
     currentLanguage: IndianLanguage,
     onSave: (ChatMessage) -> Unit = {},
-    onOpenImage: (ChatMessage) -> Unit = {}
+    onOpenImage: (ChatMessage) -> Unit = {},
+    onCancel: (ChatMessage) -> Unit = {},
+    onRetry: (ChatMessage) -> Unit = {},
+    onDelete: (ChatMessage) -> Unit = {},
+    onReact: (ChatMessage, String) -> Unit = { _, _ -> },
+    onReply: (ChatMessage) -> Unit = {}
 ) {
+    val lc = currentLanguage.code
+    var menuOpen by remember { mutableStateOf(false) }
     val clipboard = LocalClipboardManager.current
     val ctx = LocalContext.current
     val isMe = msg.sender == "me"
@@ -614,9 +691,65 @@ fun ChatMessageItem(
                 1.dp,
                 if (isMe) EmeraldGreen.copy(alpha = 0.5f) else DarkSurfaceBorder
             ),
-            modifier = Modifier.fillMaxWidth(0.82f)
+            modifier = Modifier
+                .fillMaxWidth(0.82f)
+                .combinedClickable(
+                    onClick = {},
+                    onLongClick = { if (!msg.deleted) menuOpen = true }
+                )
         ) {
             Column(modifier = Modifier.padding(12.dp)) {
+                // long-press menu: emoji reactions, Reply, Copy, Delete
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    if (!msg.isMedia) {
+                        Row(modifier = Modifier.padding(horizontal = 8.dp)) {
+                            listOf("👍", "❤️", "😂", "😮", "😢", "🙏").forEach { e ->
+                                Text(
+                                    text = e,
+                                    fontSize = 24.sp,
+                                    modifier = Modifier
+                                        .clickable {
+                                            onReact(msg, if (msg.reaction == e) "" else e)
+                                            menuOpen = false
+                                        }
+                                        .padding(6.dp)
+                                )
+                            }
+                        }
+                        DropdownMenuItem(
+                            text = { Text(NotifText.getMore(lc, NotifText.REPLY)) },
+                            onClick = { menuOpen = false; onReply(msg) }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(NotifText.getMore(lc, NotifText.COPY)) },
+                            onClick = {
+                                menuOpen = false
+                                clipboard.setText(AnnotatedString(msg.text))
+                                Toast.makeText(ctx, "Copied", Toast.LENGTH_SHORT).show()
+                            }
+                        )
+                    }
+                    if (isMe) {
+                        DropdownMenuItem(
+                            text = { Text(NotifText.getMore(lc, NotifText.DELETE), color = Color(0xFFFF5252)) },
+                            onClick = { menuOpen = false; onDelete(msg) }
+                        )
+                    }
+                }
+                if (msg.replyTo.isNotBlank()) {
+                    Text(
+                        text = "↩ " + msg.replyTo,
+                        color = TextSecondary,
+                        fontSize = 11.sp,
+                        maxLines = 2,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Color.Black.copy(alpha = 0.3f), RoundedCornerShape(6.dp))
+                            .padding(6.dp)
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                }
                 // Sender label
                 Text(
                     text = if (isMe) UiText.get(currentLanguage, "you") else msg.sender,
@@ -767,9 +900,59 @@ fun ChatMessageItem(
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold
                     )
+                    val inProgress = msg.transferStatus.isEmpty() && msg.transferProgress < 1f
+                    val failed = msg.transferStatus == "FAILED" || msg.transferStatus == "CANCELLED"
+                    if (inProgress) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        LinearProgressIndicator(
+                            progress = { msg.transferProgress },
+                            color = EmeraldGreen,
+                            modifier = Modifier.fillMaxWidth().height(3.dp)
+                        )
+                    }
+                    if (inProgress || failed) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            if (inProgress) {
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(Color(0xFF3A1010))
+                                        .clickable { onCancel(msg) }
+                                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Default.Close, "Cancel", tint = NeonRedBright, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Cancel", color = NeonRedBright, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            if (isMe && (failed || inProgress)) {
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(Color(0xFF072B1A))
+                                        .clickable { onRetry(msg) }
+                                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Default.Refresh, "Retry", tint = EmeraldGreen, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Retry", color = EmeraldGreen, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
                 }
 
-                if (msg.text.isNotBlank()) {
+                if (msg.deleted) {
+                    Text(
+                        text = "🚫 " + NotifText.getMore(lc, NotifText.DELETED),
+                        color = TextMuted,
+                        fontSize = 12.sp,
+                        fontStyle = androidx.compose.ui.text.font.FontStyle.Italic
+                    )
+                } else if (msg.text.isNotBlank()) {
                     // long-press = select words and copy; for plain text messages
                     // the small copy icon below copies the whole message in one tap
                     SelectionContainer {
@@ -803,16 +986,34 @@ fun ChatMessageItem(
                     } else {
                         Spacer(modifier = Modifier.width(1.dp))
                     }
-                    Text(
-                        text = timeStr,
-                        color = TextMuted,
-                        fontSize = 10.sp
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (msg.reaction.isNotBlank()) {
+                            Text(text = msg.reaction, fontSize = 15.sp)
+                            Spacer(modifier = Modifier.width(8.dp))
+                        }
+                        Text(
+                            text = timeStr,
+                            color = TextMuted,
+                            fontSize = 10.sp
+                        )
+                        if (isMe && !msg.isMedia && !msg.deleted) {
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = if (msg.delivery >= 1) "✓✓" else "✓",
+                                color = if (msg.delivery >= 2) Color(0xFF40C4FF) else TextMuted,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
                 }
             }
         }
     }
 }
+
+private fun quoteOf(m: ChatMessage): String =
+    (if (m.isMedia) "📎 " + (m.mediaName ?: "") else m.text).take(120)
 
 private fun formatBytes(bytes: Long): String {
     return when {
