@@ -280,25 +280,40 @@ fun KavachApp(
     }
 
     // Android 14+: the "show incoming call on the lock screen" permission must be allowed by the user.
-    // Ask ONCE (Android opens its own settings page).
+    // While it is missing, a short explanation is shown each time the app is opened.
+    var showFsAsk by remember { mutableStateOf(false) }
     LaunchedEffect(isLoggedIn) {
         if (isLoggedIn && Build.VERSION.SDK_INT >= 34) {
             delay(2500)   // not at the same moment as the other Android question boxes
-            val prefs = context.getSharedPreferences("kavach_prefs", Context.MODE_PRIVATE)
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            if (!nm.canUseFullScreenIntent() && !prefs.getBoolean("asked_fullscreen", false)) {
-                prefs.edit().putBoolean("asked_fullscreen", true).apply()
-                try {
-                    context.startActivity(
-                        Intent(
-                            Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
-                            Uri.parse("package:" + context.packageName)
+            if (!nm.canUseFullScreenIntent()) showFsAsk = true
+        }
+    }
+    if (showFsAsk) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showFsAsk = false },
+            title = { androidx.compose.material3.Text(NotifText.getMore(currentLanguage.code, NotifText.FS_TITLE)) },
+            text = { androidx.compose.material3.Text(NotifText.getMore(currentLanguage.code, NotifText.FS_BODY)) },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    showFsAsk = false
+                    try {
+                        context.startActivity(
+                            Intent(
+                                Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
+                                Uri.parse("package:" + context.packageName)
+                            )
                         )
-                    )
-                } catch (_: Exception) {
+                    } catch (_: Exception) {
+                    }
+                }) { androidx.compose.material3.Text(NotifText.getExtra(currentLanguage.code, NotifText.AUTO_OPEN)) }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { showFsAsk = false }) {
+                    androidx.compose.material3.Text(NotifText.getExtra(currentLanguage.code, NotifText.AUTO_LATER))
                 }
             }
-        }
+        )
     }
 
     // Ask ONCE to exclude the app from battery optimisation (Android shows its own Allow / Deny box).
@@ -328,7 +343,7 @@ fun KavachApp(
     var showAutoStart by remember { mutableStateOf(false) }
     LaunchedEffect(isLoggedIn) {
         if (isLoggedIn && AutoStartHelper.isNeeded()) {
-            delay(6000)   // after the other Android question boxes
+            delay(12000)   // after the other Android question boxes
             val prefs = context.getSharedPreferences("kavach_prefs", Context.MODE_PRIVATE)
             if (!prefs.getBoolean("asked_autostart", false)) {
                 prefs.edit().putBoolean("asked_autostart", true).apply()
