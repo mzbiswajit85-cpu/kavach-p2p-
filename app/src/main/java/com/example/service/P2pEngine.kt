@@ -14,6 +14,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.telephony.TelephonyManager
 import androidx.core.content.ContextCompat
 import com.example.model.CallStatus
@@ -721,7 +722,7 @@ class P2pEngine(private val context: Context) {
                     _messages.update {
                         it + ChatMessage(sender = _peerUsername.value, text = json.optString("text", ""))
                     }
-                    audioTonePlayer.playTone(800.0, 100)
+                    AppNotifier.newMessage(appCtx, _peerUsername.value, _callStatus.value != CallStatus.IDLE)
                 }
                 "DISCONNECT_TRIGGER" -> {
                     val reason = json.optString("reason", "Peer triggered emergency disconnect")
@@ -826,8 +827,10 @@ class P2pEngine(private val context: Context) {
             sendControl(if (st == CallStatus.RINGING_INCOMING) "CALL_REJECT" else "CALL_HANGUP")
         }
         when (st) {
-            CallStatus.RINGING_INCOMING ->
+            CallStatus.RINGING_INCOMING -> {
                 addSystemMessage(if (isRemote) "📵 মিসড কল (Missed call)" else "📵 কল রিসিভ করা হয়নি (Call not received)")
+                if (isRemote) AppNotifier.missedCall(appCtx, _peerUsername.value)
+            }
             CallStatus.RINGING_OUTGOING ->
                 addSystemMessage(if (isRemote) "📵 অপর প্রান্ত কল রিসিভ করেনি (Call not answered)" else "কল বাতিল (Call cancelled)")
             else -> {}
@@ -1101,6 +1104,28 @@ class P2pEngine(private val context: Context) {
                 audioManager.isSpeakerphoneOn = speaker
             }
             _isLoudspeaker.value = speaker
+            // audio call held to the ear (no speaker, no headset): the screen switches off near the face
+            setProximity(!video && !speaker && headset == null)
+        } catch (_: Exception) {
+        }
+    }
+
+    private var proximityLock: PowerManager.WakeLock? = null
+
+    @Suppress("DEPRECATION")
+    private fun setProximity(on: Boolean) {
+        try {
+            val pm = appCtx.getSystemService(Context.POWER_SERVICE) as PowerManager
+            if (on) {
+                if (!pm.isWakeLockLevelSupported(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK)) return
+                if (proximityLock == null) {
+                    proximityLock = pm.newWakeLock(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK, "Kavach:proximity")
+                        .apply { setReferenceCounted(false) }
+                }
+                if (proximityLock?.isHeld != true) proximityLock?.acquire(4 * 60 * 60 * 1000L)
+            } else if (proximityLock?.isHeld == true) {
+                proximityLock?.release()
+            }
         } catch (_: Exception) {
         }
     }
@@ -1122,6 +1147,7 @@ class P2pEngine(private val context: Context) {
 
     @Suppress("DEPRECATION")
     private fun exitCallAudio() {
+        setProximity(false)
         inCallAudio = false
         userSpeakerChoice = null
         if (routeCallbackRegistered) {
@@ -1516,6 +1542,7 @@ class P2pEngine(private val context: Context) {
                     }
                     _activeTransferStatus.value = "Receiving: $rxName"
                     _activeTransferProgress.value = 0f
+                    AppNotifier.newMessage(appCtx, _peerUsername.value, _callStatus.value != CallStatus.IDLE)
                 }
                 "FILE_ACK" -> {
                     fileAcks.tryEmit(json.optString("id"))
