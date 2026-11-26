@@ -31,7 +31,17 @@ data class ChatMessage(
     val mediaName: String? = null,
     val mediaSize: Long = 0L,
     val mediaUri: String? = null,
-    val transferProgress: Float = 1.0f // 0.0 to 1.0
+    val transferProgress: Float = 1.0f, // 0.0 to 1.0
+    val transferStatus: String = "",    // "" | "FAILED" | "CANCELLED"
+    val delivery: Int = 0,              // my text messages: 0 sent, 1 delivered, 2 seen
+    val deleted: Boolean = false,
+    val replyTo: String = "",          // quoted text of the message this one answers
+    val reaction: String = ""          // one emoji reaction (shown under the bubble)
+)
+
+data class MissedCall(
+    val time: Long,
+    val video: Boolean
 )
 
 data class CallRecordingItem(
