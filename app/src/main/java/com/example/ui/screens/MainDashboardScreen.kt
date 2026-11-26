@@ -371,6 +371,15 @@ fun MainDashboardScreen(
                 )
             }
 
+            // new chat message: small pop-up on every tab except Chat
+            MessageBanner(
+                p2pEngine = p2pEngine,
+                selectedTab = selectedTab,
+                currentLanguage = currentLanguage,
+                onReply = { selectedTab = 1 },
+                modifier = Modifier.align(androidx.compose.ui.Alignment.TopCenter)
+            )
+
             // Emergency Disconnect Alert Banner
             AnimatedVisibility(
                 visible = activeAlertText != null,
