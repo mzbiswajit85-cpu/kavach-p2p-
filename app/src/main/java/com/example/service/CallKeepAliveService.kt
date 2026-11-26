@@ -68,6 +68,30 @@ class CallKeepAliveService : Service() {
     private val svcScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var stateJob: Job? = null
     private var foregroundStarted = false
+    private var ringWake: PowerManager.WakeLock? = null
+
+    /** Lights the screen when a call comes in (also when the full-screen permission is missing). */
+    @Suppress("DEPRECATION")
+    private fun wakeScreen(on: Boolean) {
+        try {
+            if (on) {
+                if (ringWake?.isHeld != true) {
+                    val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+                    ringWake = pm.newWakeLock(
+                        PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP or
+                            PowerManager.ON_AFTER_RELEASE,
+                        "Kavach:ring"
+                    ).apply {
+                        setReferenceCounted(false)
+                        acquire(45_000L)
+                    }
+                }
+            } else if (ringWake?.isHeld == true) {
+                ringWake?.release()
+            }
+        } catch (_: Throwable) {
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -272,6 +296,7 @@ class CallKeepAliveService : Service() {
                     val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                     try {
                         nm.notify(NOTIF_ID, buildOngoingNotification())
+                        wakeScreen(status == CallStatus.RINGING_INCOMING)
                         if (status == CallStatus.RINGING_INCOMING) {
                             nm.notify(INCOMING_ID, buildIncomingNotification())
                         } else {
@@ -314,6 +339,7 @@ class CallKeepAliveService : Service() {
             (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(INCOMING_ID)
         } catch (_: Throwable) {
         }
+        wakeScreen(false)
         try { if (wakeLock?.isHeld == true) wakeLock?.release() } catch (_: Throwable) {}
         try { if (wifiLock?.isHeld == true) wifiLock?.release() } catch (_: Throwable) {}
         wakeLock = null
