@@ -380,6 +380,22 @@ fun MainDashboardScreen(
                 modifier = Modifier.align(androidx.compose.ui.Alignment.TopCenter)
             )
 
+            // weak / switched network strip
+            NetworkStrip(
+                p2pEngine = p2pEngine,
+                currentLanguage = currentLanguage,
+                modifier = Modifier.align(androidx.compose.ui.Alignment.TopCenter)
+            )
+
+            // missed calls list (call tab, nothing ringing)
+            if (selectedTab == 0 && callStatus == CallStatus.IDLE) {
+                MissedCallsCard(
+                    p2pEngine = p2pEngine,
+                    currentLanguage = currentLanguage,
+                    modifier = Modifier.align(androidx.compose.ui.Alignment.BottomCenter)
+                )
+            }
+
             // Emergency Disconnect Alert Banner
             AnimatedVisibility(
                 visible = activeAlertText != null,
