@@ -8,6 +8,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.Alignment
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -123,6 +127,78 @@ fun MessageBanner(
                     fontSize = 14.sp
                 )
             }
+        }
+    }
+}
+
+
+/** Amber strip at the top: the network is weak / switched (WiFi <-> mobile data), reconnecting. */
+@Composable
+fun NetworkStrip(
+    p2pEngine: P2pEngine,
+    currentLanguage: IndianLanguage,
+    modifier: Modifier = Modifier
+) {
+    val trouble by p2pEngine.netTrouble.collectAsState()
+    if (trouble) {
+        Text(
+            text = "⚠ " + NotifText.getMore(currentLanguage.code, NotifText.NET_WEAK),
+            color = Color.Black,
+            fontWeight = FontWeight.Bold,
+            fontSize = 13.sp,
+            modifier = modifier
+                .fillMaxWidth()
+                .background(Color(0xFFFFB300))
+                .padding(horizontal = 12.dp, vertical = 6.dp)
+        )
+    }
+}
+
+/** List of calls I missed (shown on the call tab while idle). "Clear" empties it. */
+@Composable
+fun MissedCallsCard(
+    p2pEngine: P2pEngine,
+    currentLanguage: IndianLanguage,
+    modifier: Modifier = Modifier
+) {
+    val list by p2pEngine.missedCalls.collectAsState()
+    if (list.isEmpty()) return
+    val fmt = remember { SimpleDateFormat("dd MMM, HH:mm", Locale.getDefault()) }
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .background(Color(0xFF1C1C1E), RoundedCornerShape(16.dp))
+            .padding(12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = NotifText.getMore(currentLanguage.code, NotifText.MISSED_N).replace("%d", list.size.toString()),
+                color = Color(0xFFFF5252),
+                fontWeight = FontWeight.Bold,
+                fontSize = 14.sp
+            )
+            Text(
+                text = NotifText.getMore(currentLanguage.code, NotifText.CLEAR),
+                color = Color(0xFF00E676),
+                fontWeight = FontWeight.Bold,
+                fontSize = 13.sp,
+                modifier = Modifier
+                    .clickable { p2pEngine.clearMissedCalls() }
+                    .padding(6.dp)
+            )
+        }
+        list.takeLast(5).reversed().forEach { c ->
+            Text(
+                text = (if (c.video) "🎥  " else "📞  ") + fmt.format(Date(c.time)),
+                color = Color.White,
+                fontSize = 14.sp,
+                modifier = Modifier.padding(top = 4.dp)
+            )
         }
     }
 }
