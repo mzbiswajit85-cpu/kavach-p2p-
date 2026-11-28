@@ -57,6 +57,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
@@ -68,7 +69,6 @@ import coil.compose.AsyncImage
 import android.widget.Toast
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.OpenInNew
@@ -179,6 +179,16 @@ fun ChatAndMediaScreen(
     var messageText by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
     var replyingTo by remember { mutableStateOf<ChatMessage?>(null) }
+    val inputFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    val softKeyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    // Reply pressed -> cursor goes into the message box and the keyboard opens by itself
+    LaunchedEffect(replyingTo) {
+        if (replyingTo != null) {
+            kotlinx.coroutines.delay(150)
+            try { inputFocus.requestFocus() } catch (_: Exception) {}
+            softKeyboard?.show()
+        }
+    }
     val peerTyping by p2pEngine.peerTyping.collectAsState()
     val lc = currentLanguage.code
 
@@ -638,6 +648,7 @@ fun ChatAndMediaScreen(
                 ),
                 modifier = Modifier
                     .weight(1f)
+                    .focusRequester(inputFocus)
                     .testTag("chat_text_input")
             )
 
@@ -1004,14 +1015,14 @@ fun ChatMessageItem(
                 } else if (msg.text.isNotBlank()) {
                     // long-press = select words and copy; for plain text messages
                     // the small copy icon below copies the whole message in one tap
-                    SelectionContainer {
-                        Text(
-                            text = msg.text,
-                            color = TextPrimary,
-                            fontSize = 13.sp,
-                            lineHeight = 18.sp
-                        )
-                    }
+                    // (no SelectionContainer: it swallowed the long-press, so the menu with
+                    // reactions / Reply / Copy / Delete did not open on every message)
+                    Text(
+                        text = msg.text,
+                        color = TextPrimary,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp
+                    )
                 }
 
                 Spacer(modifier = Modifier.height(4.dp))
