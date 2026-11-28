@@ -212,6 +212,11 @@ class CallKeepAliveService : Service() {
             com.example.R.id.n_speaker, "setBackgroundResource",
             if (loud) com.example.R.drawable.notif_btn_green else com.example.R.drawable.notif_btn_gray
         )
+        // icon colour: blue on the white button, white on the blue-violet "loudspeaker ON" button
+        rv.setInt(
+            com.example.R.id.n_speaker, "setColorFilter",
+            if (loud) 0xFFFFFFFF.toInt() else 0xFF015FFC.toInt()
+        )
         rv.setViewVisibility(
             com.example.R.id.n_speaker,
             if (inCall && !video) View.VISIBLE else View.GONE
@@ -226,6 +231,7 @@ class CallKeepAliveService : Service() {
             .setSmallIcon(android.R.drawable.stat_sys_phone_call)
             .setContentTitle("Kavach P2P")
             .setContentText(text)
+            .setColor(0xFF015FFC.toInt())
             .setStyle(NotificationCompat.DecoratedCustomViewStyle())
             .setCustomContentView(rv)
             .setCustomBigContentView(rv)
@@ -249,6 +255,7 @@ class CallKeepAliveService : Service() {
             .setSmallIcon(android.R.drawable.stat_sys_phone_call)
             .setContentTitle("$title • $who")
             .setContentText(kind)
+            .setColor(0xFF015FFC.toInt())
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
