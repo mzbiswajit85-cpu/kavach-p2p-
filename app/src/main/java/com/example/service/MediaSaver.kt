@@ -31,6 +31,9 @@ object MediaSaver {
                     if (mime.startsWith("image")) {
                         collection = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
                         folder = Environment.DIRECTORY_PICTURES
+                    } else if (mime.startsWith("audio")) {
+                        collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+                        folder = Environment.DIRECTORY_MUSIC
                     } else if (mime.startsWith("video")) {
                         collection = MediaStore.Video.Media.EXTERNAL_CONTENT_URI
                         folder = Environment.DIRECTORY_MOVIES
