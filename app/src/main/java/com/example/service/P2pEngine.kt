@@ -1531,6 +1531,11 @@ class P2pEngine(private val context: Context) {
         sendControl("MSG_DELETE") { put("id", id) }
     }
 
+    /** "Delete for me": removes a RECEIVED message only on this phone (the sender keeps it). */
+    fun deleteMessageForMe(id: String) {
+        _messages.update { l -> l.map { if (it.id == id) it.copy(text = "", deleted = true, isMedia = false, mediaUri = null) else it } }
+    }
+
     /** Put (or remove, emoji = "") a reaction on any text message; both phones show it. */
     fun reactToMessage(id: String, emoji: String) {
         if (_connectionStatus.value != P2pConnectionStatus.PAIRED_UNLOCKED) return
