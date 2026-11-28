@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import com.example.ui.theme.EmeraldGreen
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.withStyle
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.VerifiedUser
@@ -274,14 +277,14 @@ fun LoginScreen(
                 Text(
                     text = androidx.compose.ui.text.buildAnnotatedString {
                         if (cut > 0) {
-                            androidx.compose.ui.text.withStyle(androidx.compose.ui.text.SpanStyle(color = com.example.ui.components.KNavy)) {
+                            withStyle(SpanStyle(color = com.example.ui.components.KNavy)) {
                                 append(appTitle.trim().substring(0, cut + 1))
                             }
-                            androidx.compose.ui.text.withStyle(androidx.compose.ui.text.SpanStyle(color = com.example.ui.components.KBrandViolet)) {
+                            withStyle(SpanStyle(color = com.example.ui.components.KBrandViolet)) {
                                 append(appTitle.trim().substring(cut + 1))
                             }
                         } else {
-                            androidx.compose.ui.text.withStyle(androidx.compose.ui.text.SpanStyle(color = com.example.ui.components.KNavy)) {
+                            withStyle(SpanStyle(color = com.example.ui.components.KNavy)) {
                                 append(appTitle)
                             }
                         }
