@@ -76,6 +76,14 @@ class MainActivity : ComponentActivity() {
             p2pEngine.callStatus.collect { st -> showOverLockScreen(st == CallStatus.RINGING_INCOMING) }
         }
 
+        // Video call: tell Android the call window may shrink into picture-in-picture automatically
+        // (Android 12+ does it on the Home gesture; older versions use onUserLeaveHint below).
+        lifecycleScope.launch {
+            kotlinx.coroutines.flow.combine(p2pEngine.callStatus, p2pEngine.callType) { s, ty ->
+                s == CallStatus.CONNECTED && ty == CallType.VIDEO
+            }.collect { videoLive -> updatePipParams(videoLive) }
+        }
+
         setContent {
             KavachTheme {
                 Surface(
@@ -166,6 +174,16 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         AppState.visible = false
+    }
+
+    private fun updatePipParams(videoLive: Boolean) {
+        if (Build.VERSION.SDK_INT < 26) return
+        try {
+            val bld = PictureInPictureParams.Builder().setAspectRatio(Rational(9, 16))
+            if (Build.VERSION.SDK_INT >= 31) bld.setAutoEnterEnabled(videoLive)
+            setPictureInPictureParams(bld.build())
+        } catch (_: Exception) {
+        }
     }
 
     // Video call + Home button -> the call shrinks into a small floating window (picture-in-picture).
