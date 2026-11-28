@@ -819,7 +819,14 @@ class P2pEngine(private val context: Context) {
                     // (not captured, not sent): the screen gets all the power. It comes back when he stops.
                     if (!_isScreenSharing.value) setCameraPaused(on)
                 }
-                "DISCONNECT" -> connectionLost()
+                // The other person pressed Disconnect (or his sensor alarm cut the pairing on purpose):
+                // we leave too -> this phone goes back to the login screen. (A weak network is NOT
+                // this message; that case still just waits and re-pairs by itself.)
+                "DISCONNECT" -> if (active) {
+                    // the sender's switch decides: ON -> we leave too, OFF -> just wait and re-pair
+                    if (json.optBoolean("force", false)) disconnectSession(notifyPeer = false)
+                    else connectionLost()
+                }
             }
         } catch (_: Exception) {
         }
@@ -1488,11 +1495,25 @@ class P2pEngine(private val context: Context) {
     }
 
     // ================================================================ DISCONNECT
-    fun disconnectSession() {
+    // Small switch on the Detections tab (default OFF). When ON, a manual Disconnect or a sensor
+    // alarm on THIS phone sends BOTH phones back to the login screen. When OFF nothing forces
+    // the other phone out (it just waits / re-pairs).
+    private val _forceLogin = MutableStateFlow(
+        appCtx.getSharedPreferences("kavach_prefs", Context.MODE_PRIVATE)
+            .getBoolean("force_login_on_disconnect", false)
+    )
+    val forceLoginOnDisconnect: kotlinx.coroutines.flow.StateFlow<Boolean> = _forceLogin
+    fun setForceLoginOnDisconnect(on: Boolean) {
+        _forceLogin.value = on
+        appCtx.getSharedPreferences("kavach_prefs", Context.MODE_PRIVATE)
+            .edit().putBoolean("force_login_on_disconnect", on).apply()
+    }
+
+    fun disconnectSession(notifyPeer: Boolean = true) {
         active = false
         reconnectJob?.cancel()
         endCall()
-        sendControl("DISCONNECT")
+        if (notifyPeer) sendControl("DISCONNECT") { put("force", _forceLogin.value) }
         teardownPeerConnection()
         signaling?.leave()
         signaling = null
