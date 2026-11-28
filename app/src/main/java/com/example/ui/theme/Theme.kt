@@ -1,24 +1,24 @@
 package com.example.ui.theme
 
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
-private val DarkColorScheme = darkColorScheme(
-    primary = NeonRed,
+private val LightColorScheme = lightColorScheme(
+    primary = EmeraldGreen,
     onPrimary = Color.White,
-    primaryContainer = DarkRed,
-    onPrimaryContainer = Color.White,
-    secondary = EmeraldGreen,
-    onSecondary = Color.Black,
-    secondaryContainer = DarkGreen,
+    primaryContainer = AccentTint,
+    onPrimaryContainer = EmeraldGreen,
+    secondary = AccentPurple,
+    onSecondary = Color.White,
+    secondaryContainer = AccentTint,
     onSecondaryContainer = EmeraldGreen,
     background = BlackBackground,
     onBackground = TextPrimary,
     surface = DarkSurface,
     onSurface = TextPrimary,
-    surfaceVariant = DarkSurfaceElevated,
+    surfaceVariant = SoftGrey,
     onSurfaceVariant = TextSecondary,
     outline = DarkSurfaceBorder,
     error = NeonRed,
@@ -30,7 +30,7 @@ fun KavachTheme(
     content: @Composable () -> Unit
 ) {
     MaterialTheme(
-        colorScheme = DarkColorScheme,
+        colorScheme = LightColorScheme,
         typography = Typography,
         content = content
     )
