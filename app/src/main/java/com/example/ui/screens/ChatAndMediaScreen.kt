@@ -5,6 +5,7 @@ import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -95,6 +96,8 @@ import com.example.model.ChatMessage
 import com.example.model.IndianLanguage
 import com.example.model.P2pConnectionStatus
 import com.example.service.P2pEngine
+import com.example.ui.theme.PageBrush
+import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.DarkSurfaceBorder
 import com.example.ui.theme.DarkSurfaceElevated
 import com.example.ui.theme.EmeraldGreen
@@ -254,44 +257,51 @@ fun ChatAndMediaScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF07070A))
             .padding(16.dp)
             .testTag("chat_screen_container")
     ) {
         // Status & Peer Bar
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(12.dp),
-            color = if (isPaired) Color(0xFF061A11) else Color(0xFF140707),
+            shape = RoundedCornerShape(18.dp),
+            color = if (isPaired) Color(0xFFD9FBE8) else Color(0xFFFEECEC),
             border = androidx.compose.foundation.BorderStroke(
                 1.dp,
-                if (isPaired) EmeraldGreen.copy(alpha = 0.5f) else NeonRed.copy(alpha = 0.4f)
+                if (isPaired) Color(0xFFA7ECCB) else Color(0xFFFBC4C4)
             )
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
                         modifier = Modifier
-                            .size(10.dp)
+                            .size(44.dp)
                             .clip(CircleShape)
-                            .background(if (isPaired) EmeraldGreen else NeonRed)
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
+                            .background(if (isPaired) Color(0xFFBDF3D6) else Color(0xFFFBD5D5)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (isPaired) Icons.Default.VerifiedUser else Icons.Default.Lock,
+                            contentDescription = null,
+                            tint = if (isPaired) Color(0xFF0FA968) else NeonRed,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
                     Column {
                         Text(
                             text = if (isPaired) "${UiText.get(currentLanguage, "chat_link")}: $peerName" else AppStrings.get(currentLanguage, "status_unpaired"),
-                            color = if (isPaired) EmeraldGreen else NeonRedBright,
-                            fontSize = 13.sp,
+                            color = if (isPaired) Color(0xFF0A6E44) else NeonRedBright,
+                            fontSize = 16.sp,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
                             text = if (isPaired) UiText.get(currentLanguage, "chat_sub") else UiText.get(currentLanguage, "chat_locked"),
                             color = TextSecondary,
-                            fontSize = 11.sp
+                            fontSize = 12.sp
                         )
                     }
                 }
@@ -299,26 +309,56 @@ fun ChatAndMediaScreen(
         }
 
         // Auto-download ON / OFF
-        Row(
+        Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+                .padding(top = 10.dp),
+            shape = RoundedCornerShape(18.dp),
+            color = Color.White,
+            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFDCE6FC)),
+            shadowElevation = 3.dp
         ) {
-            Text(
-                text = UiText.get(currentLanguage, "auto_download"),
-                color = TextSecondary,
-                fontSize = 12.sp
-            )
-            Switch(
-                checked = autoDownload,
-                onCheckedChange = {
-                    autoDownload = it
-                    MediaSaver.setAutoDownload(context, it)
-                },
-                colors = SwitchDefaults.colors(checkedTrackColor = EmeraldGreen)
-            )
+            Row(
+                modifier = Modifier.padding(start = 14.dp, end = 10.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFFE7F0FF)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Download,
+                        contentDescription = null,
+                        tint = Color(0xFF015FFC),
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                    text = UiText.get(currentLanguage, "auto_download"),
+                    color = TextPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f)
+                )
+                Switch(
+                    checked = autoDownload,
+                    onCheckedChange = {
+                        autoDownload = it
+                        MediaSaver.setAutoDownload(context, it)
+                    },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = Color(0xFF3B3BF5),
+                        uncheckedThumbColor = Color.White,
+                        uncheckedTrackColor = Color(0xFFC9CDDD)
+                    )
+                )
+            }
         }
 
         // Active File Transfer Progress Bar
@@ -327,7 +367,7 @@ fun ChatAndMediaScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 10.dp)
-                    .background(Color(0xFF14141E), RoundedCornerShape(8.dp))
+                    .background(Color(0xFFEEEFFE), RoundedCornerShape(8.dp))
                     .border(1.dp, EmeraldGreen.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
                     .padding(10.dp)
             ) {
@@ -337,7 +377,7 @@ fun ChatAndMediaScreen(
                 ) {
                     Text(
                         text = activeTransferStatus ?: AppStrings.get(currentLanguage, "transferring"),
-                        color = Color.White,
+                        color = TextPrimary,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium
                     )
@@ -356,7 +396,7 @@ fun ChatAndMediaScreen(
                         .height(6.dp)
                         .clip(RoundedCornerShape(3.dp)),
                     color = EmeraldGreen,
-                    trackColor = Color(0xFF262638),
+                    trackColor = Color(0xFFE3E6F0),
                 )
             }
         }
@@ -432,7 +472,7 @@ fun ChatAndMediaScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(bottom = 6.dp)
-                    .background(Color(0xFF16161C), RoundedCornerShape(10.dp))
+                    .background(Color(0xFFECEEF6), RoundedCornerShape(10.dp))
                     .padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -505,7 +545,7 @@ fun ChatAndMediaScreen(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(24.dp))
-                        .background(DarkSurfaceElevated)
+                        .background(Color.White)
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -518,7 +558,7 @@ fun ChatAndMediaScreen(
                     Spacer(modifier = Modifier.width(10.dp))
                     Text(
                         text = String.format(Locale.US, "%d:%02d", recSeconds / 60, recSeconds % 60),
-                        color = Color.White,
+                        color = TextPrimary,
                         fontSize = 15.sp,
                         fontFamily = FontFamily.Monospace,
                         modifier = Modifier.weight(1f)
@@ -533,7 +573,7 @@ fun ChatAndMediaScreen(
                         Icon(
                             imageVector = Icons.Default.Close,
                             contentDescription = "Cancel",
-                            tint = Color.White,
+                            tint = TextSecondary,
                             modifier = Modifier.size(22.dp)
                         )
                     }
@@ -548,12 +588,12 @@ fun ChatAndMediaScreen(
                         modifier = Modifier
                             .size(44.dp)
                             .clip(CircleShape)
-                            .background(EmeraldGreen)
+                            .background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(Color(0xFF015FFC), Color(0xFF8B22FC))))
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.Send,
                             contentDescription = "Send voice message",
-                            tint = Color.Black,
+                            tint = Color.White,
                             modifier = Modifier.size(22.dp)
                         )
                     }
@@ -575,17 +615,17 @@ fun ChatAndMediaScreen(
                 enabled = isPaired && kbOk,
                 singleLine = true,
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedTextColor = Color.White,
-                    unfocusedTextColor = Color.White,
-                    disabledTextColor = Color.Gray,
-                    focusedBorderColor = EmeraldGreen,
-                    unfocusedBorderColor = DarkSurfaceBorder,
-                    disabledBorderColor = DarkSurfaceBorder,
-                    focusedContainerColor = DarkSurfaceElevated,
-                    unfocusedContainerColor = DarkSurfaceElevated,
-                    disabledContainerColor = Color(0xFF101015)
+                    focusedTextColor = TextPrimary,
+                    unfocusedTextColor = TextPrimary,
+                    disabledTextColor = TextMuted,
+                    focusedBorderColor = Color(0xFF015FFC),
+                    unfocusedBorderColor = Color(0xFFDCE6FC),
+                    disabledBorderColor = Color(0xFFDCE6FC),
+                    focusedContainerColor = Color.White,
+                    unfocusedContainerColor = Color.White,
+                    disabledContainerColor = Color(0xFFF1F2F8)
                 ),
-                shape = RoundedCornerShape(24.dp),
+                shape = RoundedCornerShape(28.dp),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                 keyboardActions = KeyboardActions(
                     onSend = {
@@ -616,13 +656,17 @@ fun ChatAndMediaScreen(
                 modifier = Modifier
                     .size(48.dp)
                     .clip(CircleShape)
-                    .background(if (isPaired && messageText.isNotBlank()) EmeraldGreen else Color(0xFF1E1E28))
+                    .background(
+                        if (isPaired && messageText.isNotBlank())
+                            androidx.compose.ui.graphics.Brush.linearGradient(listOf(Color(0xFF015FFC), Color(0xFF8B22FC)))
+                        else androidx.compose.ui.graphics.SolidColor(Color(0xFFECEEF6))
+                    )
                     .testTag("chat_send_btn")
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.Send,
                     contentDescription = "Send",
-                    tint = if (isPaired && messageText.isNotBlank()) Color.Black else TextMuted,
+                    tint = if (isPaired && messageText.isNotBlank()) Color.White else TextMuted,
                     modifier = Modifier.size(22.dp)
                 )
             }
@@ -664,12 +708,12 @@ fun ChatMessageItem(
         ) {
             Text(
                 text = UiText.systemMessage(currentLanguage, msg.text),
-                color = EmeraldGreen,
-                fontSize = 11.sp,
-                fontFamily = FontFamily.Monospace,
+                color = Color(0xFF3B3BF5),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
                 modifier = Modifier
-                    .background(Color(0xFF072115), RoundedCornerShape(8.dp))
-                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                    .background(Color(0xFFE9EEFF), RoundedCornerShape(50))
+                    .padding(horizontal = 14.dp, vertical = 6.dp)
             )
         }
         return
@@ -681,15 +725,16 @@ fun ChatMessageItem(
     ) {
         Surface(
             shape = RoundedCornerShape(
-                topStart = 14.dp,
-                topEnd = 14.dp,
-                bottomStart = if (isMe) 14.dp else 2.dp,
-                bottomEnd = if (isMe) 2.dp else 14.dp
+                topStart = 20.dp,
+                topEnd = 20.dp,
+                bottomStart = if (isMe) 20.dp else 4.dp,
+                bottomEnd = if (isMe) 4.dp else 20.dp
             ),
-            color = if (isMe) Color(0xFF072B1A) else DarkSurfaceElevated,
+            color = if (isMe) Color(0xFFDDE9FF) else Color.White,
+            shadowElevation = 2.dp,
             border = androidx.compose.foundation.BorderStroke(
                 1.dp,
-                if (isMe) EmeraldGreen.copy(alpha = 0.5f) else DarkSurfaceBorder
+                if (isMe) Color(0xFFBFD4FA) else Color(0xFFDCE6FC)
             ),
             modifier = Modifier
                 .fillMaxWidth(0.82f)
@@ -745,7 +790,7 @@ fun ChatMessageItem(
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(Color.Black.copy(alpha = 0.3f), RoundedCornerShape(6.dp))
+                            .background(Color(0xFF151A33).copy(alpha = 0.06f), RoundedCornerShape(6.dp))
                             .padding(6.dp)
                     )
                     Spacer(modifier = Modifier.height(4.dp))
@@ -791,8 +836,8 @@ fun ChatMessageItem(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(8.dp))
-                            .background(Color.Black)
-                            .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(8.dp))
+                            .background(Color(0xFFE9ECF5))
+                            .border(1.dp, Color(0xFFD5DBEE), RoundedCornerShape(8.dp))
                     ) {
                         if (isImage && msg.mediaUri != null) {
                             AsyncImage(
@@ -826,13 +871,13 @@ fun ChatMessageItem(
                         // size + format, on top of the picture
                         Text(
                             text = info,
-                            color = Color.White,
+                            color = TextPrimary,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier
                                 .align(Alignment.BottomStart)
                                 .padding(6.dp)
-                                .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(6.dp))
+                                .background(Color.White.copy(alpha = 0.88f), RoundedCornerShape(6.dp))
                                 .padding(horizontal = 6.dp, vertical = 2.dp)
                         )
 
@@ -848,7 +893,7 @@ fun ChatMessageItem(
                                     Row(
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(16.dp))
-                                            .background(Color.Black.copy(alpha = 0.7f))
+                                            .background(Color.White.copy(alpha = 0.92f))
                                             .clickable { openFile() }
                                             .padding(horizontal = 10.dp, vertical = 5.dp),
                                         verticalAlignment = Alignment.CenterVertically
@@ -871,7 +916,7 @@ fun ChatMessageItem(
                                 Row(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(16.dp))
-                                        .background(Color.Black.copy(alpha = 0.7f))
+                                        .background(Color.White.copy(alpha = 0.92f))
                                         .clickable { onSave(msg) }
                                         .padding(horizontal = 10.dp, vertical = 5.dp),
                                     verticalAlignment = Alignment.CenterVertically
@@ -896,7 +941,7 @@ fun ChatMessageItem(
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = "$fileName (${formatBytes(msg.mediaSize)})",
-                        color = Color.White,
+                        color = TextPrimary,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -917,7 +962,7 @@ fun ChatMessageItem(
                                 Row(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(16.dp))
-                                        .background(Color(0xFF3A1010))
+                                        .background(Color(0xFFFDECEC))
                                         .clickable { onCancel(msg) }
                                         .padding(horizontal = 10.dp, vertical = 5.dp),
                                     verticalAlignment = Alignment.CenterVertically
@@ -931,7 +976,7 @@ fun ChatMessageItem(
                                 Row(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(16.dp))
-                                        .background(Color(0xFF072B1A))
+                                        .background(Color(0xFFEEEFFE))
                                         .clickable { onRetry(msg) }
                                         .padding(horizontal = 10.dp, vertical = 5.dp),
                                     verticalAlignment = Alignment.CenterVertically
@@ -958,7 +1003,7 @@ fun ChatMessageItem(
                     SelectionContainer {
                         Text(
                             text = msg.text,
-                            color = Color.White,
+                            color = TextPrimary,
                             fontSize = 13.sp,
                             lineHeight = 18.sp
                         )
@@ -1044,7 +1089,7 @@ private fun PhotoViewerDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black)
+                .background(Color(0xFFF1F4FF))
         ) {
             AsyncImage(
                 model = msg.mediaUri,
@@ -1092,23 +1137,23 @@ private fun PhotoViewerDialog(
                     modifier = Modifier
                         .size(44.dp)
                         .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.6f))
+                        .background(Color.White.copy(alpha = 0.92f))
                 ) {
                     Icon(
                         imageVector = Icons.Default.Close,
                         contentDescription = "Close",
-                        tint = Color.White
+                        tint = TextPrimary
                     )
                 }
                 Spacer(modifier = Modifier.width(10.dp))
                 Text(
                     text = "${msg.mediaName ?: ""}  •  ${formatBytes(msg.mediaSize)}",
-                    color = Color.White,
+                    color = TextPrimary,
                     fontSize = 12.sp,
                     maxLines = 1,
                     modifier = Modifier
                         .weight(1f)
-                        .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
+                        .background(Color.White.copy(alpha = 0.92f), RoundedCornerShape(8.dp))
                         .padding(horizontal = 8.dp, vertical = 4.dp)
                 )
             }
@@ -1127,13 +1172,13 @@ private fun PhotoViewerDialog(
                 Icon(
                     imageVector = Icons.Default.Download,
                     contentDescription = "Save",
-                    tint = Color.Black,
+                    tint = Color.White,
                     modifier = Modifier.size(20.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = UiText.get(currentLanguage, "save"),
-                    color = Color.Black,
+                    color = Color.White,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold
                 )
@@ -1215,7 +1260,7 @@ private fun VoicePlayer(uri: String?, ready: Boolean) {
                 .fillMaxWidth()
                 .height(3.dp),
             color = EmeraldGreen,
-            trackColor = Color.White.copy(alpha = 0.15f)
+            trackColor = Color(0xFFE3E6F0)
         )
     }
 }
