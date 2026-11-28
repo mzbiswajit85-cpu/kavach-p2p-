@@ -8,6 +8,9 @@ import org.webrtc.VideoSink
 import org.webrtc.RendererCommon
 import org.webrtc.SurfaceViewRenderer
 import org.webrtc.VideoTrack
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.ui.draw.shadow
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -532,17 +535,25 @@ internal fun BouncingRingingView(
         Text(
             text = if (isIncoming) UiText.get(currentLanguage, "incoming_call") else AppStrings.get(currentLanguage, "calling_peer"),
             color = TextPrimary,
-            fontSize = 24.sp,
+            fontSize = 30.sp,
             fontWeight = FontWeight.ExtraBold
         )
 
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = peerName,
-            color = TextPrimary,
-            fontSize = 24.sp,
-            fontWeight = FontWeight.ExtraBold
-        )
+        Spacer(modifier = Modifier.height(12.dp))
+        Surface(
+            shape = RoundedCornerShape(50),
+            color = Color.White,
+            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFDCE6FC)),
+            shadowElevation = 3.dp
+        ) {
+            Text(
+                text = peerName,
+                color = TextPrimary,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)
+            )
+        }
 
         Text(
             text = if (callType == CallType.VIDEO) UiText.get(currentLanguage, "direct_video") else UiText.get(currentLanguage, "direct_audio"),
@@ -630,34 +641,54 @@ internal fun BouncingRingingView(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 // Red decline
-                IconButton(
-                    onClick = onDecline,
-                    colors = IconButtonDefaults.iconButtonColors(containerColor = DkRed),
-                    modifier = Modifier
-                        .size(64.dp)
-                        .testTag("decline_call_btn")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.CallEnd,
-                        contentDescription = "Decline Call",
-                        tint = Color.White,
-                        modifier = Modifier.size(32.dp)
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    IconButton(
+                        onClick = onDecline,
+                        colors = IconButtonDefaults.iconButtonColors(containerColor = DkRed),
+                        modifier = Modifier
+                            .size(76.dp)
+                            .shadow(8.dp, CircleShape)
+                            .testTag("decline_call_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.CallEnd,
+                            contentDescription = "Decline Call",
+                            tint = Color.White,
+                            modifier = Modifier.size(36.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = if (bn) "প্রত্যাখ্যান" else "Decline",
+                        color = DkRed,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold
                     )
                 }
 
                 // Green accept
-                IconButton(
-                    onClick = onAccept,
-                    colors = IconButtonDefaults.iconButtonColors(containerColor = DkGreen),
-                    modifier = Modifier
-                        .size(64.dp)
-                        .testTag("accept_call_btn")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Call,
-                        contentDescription = "Accept Call",
-                        tint = Color.White,
-                        modifier = Modifier.size(32.dp)
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    IconButton(
+                        onClick = onAccept,
+                        colors = IconButtonDefaults.iconButtonColors(containerColor = DkGreen),
+                        modifier = Modifier
+                            .size(76.dp)
+                            .shadow(8.dp, CircleShape)
+                            .testTag("accept_call_btn")
+                    ) {
+                        Icon(
+                            imageVector = if (callType == CallType.VIDEO) Icons.Default.Videocam else Icons.Default.Call,
+                            contentDescription = "Accept Call",
+                            tint = Color.White,
+                            modifier = Modifier.size(36.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = if (bn) "রিসিভ" else "Accept",
+                        color = DkGreen,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold
                     )
                 }
             }
@@ -726,26 +757,44 @@ private fun ActiveAudioCallView(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier.padding(top = 24.dp)
         ) {
-            Text(
-                text = AppStrings.get(currentLanguage, "call_connected"),
-                color = DkGreen,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold
-            )
-            Spacer(modifier = Modifier.height(6.dp))
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = Color(0xFFD9FBE8),
+                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFA7ECCB))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(DkGreen)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = AppStrings.get(currentLanguage, "call_connected"),
+                        color = Color(0xFF0A6E44),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(12.dp))
             Text(
                 text = peerName,
                 color = TextPrimary,
-                fontSize = 26.sp,
-                fontWeight = FontWeight.Bold
+                fontSize = 30.sp,
+                fontWeight = FontWeight.ExtraBold
             )
             Spacer(modifier = Modifier.height(8.dp))
             Text(
                 text = durationFormatted,
                 color = DkGreen,
-                fontSize = 18.sp,
+                fontSize = 22.sp,
                 fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.Medium
+                fontWeight = FontWeight.Bold
             )
 
             if (isRecording) {
@@ -795,10 +844,12 @@ private fun ActiveAudioCallView(
                     IconButton(
                         onClick = onToggleMic,
                         colors = IconButtonDefaults.iconButtonColors(
-                            containerColor = if (isMicMuted) DkRed else DkElevated
+                            containerColor = if (isMicMuted) DkRed else Color.White
                         ),
                         modifier = Modifier
-                            .size(56.dp)
+                            .size(60.dp)
+                            .shadow(4.dp, CircleShape)
+                            .border(1.dp, Color(0xFFDCE6FC), CircleShape)
                             .testTag("mic_toggle_btn")
                     ) {
                         Icon(
@@ -821,10 +872,12 @@ private fun ActiveAudioCallView(
                     IconButton(
                         onClick = onToggleLoudspeaker,
                         colors = IconButtonDefaults.iconButtonColors(
-                            containerColor = if (isLoudspeaker) DkGreen else DkElevated
+                            containerColor = if (isLoudspeaker) DkGreen else Color.White
                         ),
                         modifier = Modifier
-                            .size(56.dp)
+                            .size(60.dp)
+                            .shadow(4.dp, CircleShape)
+                            .border(1.dp, Color(0xFFDCE6FC), CircleShape)
                             .testTag("loudspeaker_toggle_btn")
                     ) {
                         Icon(
@@ -847,10 +900,12 @@ private fun ActiveAudioCallView(
                     IconButton(
                         onClick = onToggleRecord,
                         colors = IconButtonDefaults.iconButtonColors(
-                            containerColor = if (isRecording) DkRed else DkElevated
+                            containerColor = if (isRecording) DkRed else Color.White
                         ),
                         modifier = Modifier
-                            .size(56.dp)
+                            .size(60.dp)
+                            .shadow(4.dp, CircleShape)
+                            .border(1.dp, Color(0xFFDCE6FC), CircleShape)
                             .testTag("call_record_toggle_btn")
                     ) {
                         Icon(
@@ -879,8 +934,8 @@ private fun ActiveAudioCallView(
                         onExpandedChange = { voiceMenuOpen = it },
                         onSetMyVoice = onSetMyVoice,
                         onSetTheirVoice = onSetTheirVoice,
-                        idleColor = DkElevated,
-                        size = 56.dp
+                        idleColor = Color.White,
+                        size = 60.dp
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
@@ -898,23 +953,28 @@ private fun ActiveAudioCallView(
                 onClick = onEndCall,
                 shape = CircleShape,
                 colors = ButtonDefaults.buttonColors(containerColor = DkRed),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
                 modifier = Modifier
-                    .size(68.dp)
+                    .size(84.dp)
+                    .shadow(10.dp, CircleShape)
                     .testTag("disconnect_call_btn")
             ) {
                 Icon(
                     imageVector = Icons.Default.CallEnd,
                     contentDescription = "Disconnect Call",
                     tint = Color.White,
-                    modifier = Modifier.size(34.dp)
+                    modifier = Modifier.size(40.dp)
                 )
             }
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(10.dp))
             Text(
                 text = AppStrings.get(currentLanguage, "end_call"),
-                color = DkRedBright,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Bold
+                color = Color(0xFFDC2626),
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .background(Color(0xFFFDE8EE), RoundedCornerShape(50))
+                    .padding(horizontal = 18.dp, vertical = 6.dp)
             )
         }
     }
@@ -980,8 +1040,9 @@ private fun ActiveVideoCallView(
     var pipPos by remember { mutableStateOf<Offset?>(null) }
 
     var voiceMenuOpen by remember { mutableStateOf(false) }
-    LaunchedEffect(controlsVisible, interactionTick, voiceMenuOpen) {
-        if (controlsVisible && !voiceMenuOpen) {
+    var moreOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(controlsVisible, interactionTick, voiceMenuOpen, moreOpen) {
+        if (controlsVisible && !voiceMenuOpen && !moreOpen) {
             delay(4000)
             controlsVisible = false
         }
@@ -1109,12 +1170,12 @@ private fun ActiveVideoCallView(
                         .align(Alignment.TopCenter)
                         .statusBarsPadding()
                         .padding(top = 12.dp),
-                    shape = RoundedCornerShape(20.dp),
-                    color = Color.White.copy(alpha = 0.9f),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFD5DBEE))
+                    shape = RoundedCornerShape(50),
+                    color = Color(0xB818223D),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0x33FFFFFF))
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(
@@ -1126,79 +1187,121 @@ private fun ActiveVideoCallView(
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = "$peerName • $durationFormatted",
-                            color = TextPrimary,
+                            color = Color.White,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold
                         )
                     }
                 }
 
-                Row(
+                val bn = currentLanguage == IndianLanguage.BENGALI
+                Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .background(Color.White.copy(alpha = 0.7f))
-                        .padding(horizontal = 8.dp, vertical = 16.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically
+                        .navigationBarsPadding()
+                        .padding(horizontal = 14.dp, vertical = 14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    VideoCallButton(
-                        icon = Icons.Default.Cameraswitch,
-                        description = "Switch Camera",
-                        containerColor = Color(0xFFE3E6F0),
-                        iconTint = DkGreen,
-                        tag = "switch_camera_side_btn"
-                    ) { onSwitchCamera(); interactionTick++ }
-
-                    VideoCallButton(
-                        icon = if (isMicMuted) Icons.Default.MicOff else Icons.Default.Mic,
-                        description = "Mute Mic",
-                        containerColor = if (isMicMuted) DkRed else Color(0xFFE3E6F0),
-                        tag = "mic_side_btn"
-                    ) { onToggleMic(); interactionTick++ }
-
-                    VideoCallButton(
-                        icon = if (isSpeakerMuted) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
-                        description = "Speaker",
-                        containerColor = if (isSpeakerMuted) DkRed else Color(0xFFE3E6F0),
-                        tag = "speaker_mute_side_btn"
-                    ) { onToggleSpeakerMute(); interactionTick++ }
-
-                    VideoCallButton(
-                        icon = if (isVideoEnabled) Icons.Default.Videocam else Icons.Default.VideocamOff,
-                        description = "Toggle Video",
-                        containerColor = if (!isVideoEnabled) DkRed else Color(0xFFE3E6F0),
-                        tag = "video_toggle_side_btn"
-                    ) { onToggleVideo(); interactionTick++ }
-
-                    if (!remoteSharing) {
-                        VideoCallButton(
-                            icon = if (isScreenSharing) Icons.Default.StopScreenShare else Icons.Default.ScreenShare,
-                            description = "Share Screen",
-                            containerColor = if (isScreenSharing) DkGreen else Color(0xFFE3E6F0),
-                            iconTint = if (isScreenSharing) Color.White else TextPrimary,
-                            tag = "screen_share_btn"
-                        ) { onToggleScreenShare(); interactionTick++ }
+                    // "More" row: screen share + voice changer
+                    AnimatedVisibility(visible = moreOpen) {
+                        Row(
+                            modifier = Modifier
+                                .padding(bottom = 10.dp)
+                                .clip(RoundedCornerShape(24.dp))
+                                .background(Color(0xB818223D))
+                                .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(24.dp))
+                                .padding(horizontal = 18.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(22.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (!remoteSharing) {
+                                GlassAction(
+                                    icon = if (isScreenSharing) Icons.Default.StopScreenShare else Icons.Default.ScreenShare,
+                                    label = if (bn) "স্ক্রিন শেয়ার" else "Screen Share",
+                                    tag = "screen_share_btn",
+                                    active = isScreenSharing
+                                ) { onToggleScreenShare(); interactionTick++ }
+                            }
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                VoiceChangerButton(
+                                    lang = currentLanguage,
+                                    myVoice = myVoice,
+                                    theirVoice = theirVoice,
+                                    expanded = voiceMenuOpen,
+                                    onExpandedChange = { voiceMenuOpen = it; interactionTick++ },
+                                    onSetMyVoice = onSetMyVoice,
+                                    onSetTheirVoice = onSetTheirVoice,
+                                    idleColor = Color(0x33FFFFFF),
+                                    size = 48.dp
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = VoiceText.button(currentLanguage),
+                                    color = Color.White,
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
                     }
 
-                    VoiceChangerButton(
-                        lang = currentLanguage,
-                        myVoice = myVoice,
-                        theirVoice = theirVoice,
-                        expanded = voiceMenuOpen,
-                        onExpandedChange = { voiceMenuOpen = it; interactionTick++ },
-                        onSetMyVoice = onSetMyVoice,
-                        onSetTheirVoice = onSetTheirVoice,
-                        idleColor = Color(0xFFE3E6F0),
-                        size = 48.dp
-                    )
+                    // glass control bar
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(30.dp))
+                            .background(Color(0xB818223D))
+                            .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(30.dp))
+                            .padding(horizontal = 10.dp, vertical = 14.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        GlassAction(
+                            icon = if (isVideoEnabled) Icons.Default.Videocam else Icons.Default.VideocamOff,
+                            label = if (isVideoEnabled) (if (bn) "ক্যামেরা চালু" else "Camera On") else (if (bn) "ক্যামেরা বন্ধ" else "Camera Off"),
+                            tag = "video_toggle_side_btn",
+                            active = !isVideoEnabled,
+                            activeColor = DkRed
+                        ) { onToggleVideo(); interactionTick++ }
 
+                        GlassAction(
+                            icon = Icons.Default.Cameraswitch,
+                            label = if (bn) "ক্যামেরা পাল্টান" else "Switch Camera",
+                            tag = "switch_camera_side_btn"
+                        ) { onSwitchCamera(); interactionTick++ }
+
+                        GlassAction(
+                            icon = if (isSpeakerMuted) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
+                            label = if (bn) "স্পিকার" else "Speaker",
+                            tag = "speaker_mute_side_btn",
+                            active = isSpeakerMuted,
+                            activeColor = DkRed
+                        ) { onToggleSpeakerMute(); interactionTick++ }
+
+                        GlassAction(
+                            icon = if (isMicMuted) Icons.Default.MicOff else Icons.Default.Mic,
+                            label = if (isMicMuted) AppStrings.get(currentLanguage, "mic_unmute") else AppStrings.get(currentLanguage, "mic_mute"),
+                            tag = "mic_side_btn",
+                            active = isMicMuted,
+                            activeColor = DkRed
+                        ) { onToggleMic(); interactionTick++ }
+
+                        GlassAction(
+                            icon = Icons.Default.MoreHoriz,
+                            label = if (bn) "আরও" else "More",
+                            tag = "video_more_btn",
+                            active = moreOpen
+                        ) { moreOpen = !moreOpen; interactionTick++ }
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
                     VideoCallButton(
                         icon = Icons.Default.CallEnd,
                         description = "End Call",
                         containerColor = DkRed,
+                        iconTint = Color.White,
                         tag = "end_video_call_btn",
-                        size = 56.dp
+                        size = 68.dp
                     ) { onEndCall() }
                 }
             }
@@ -1264,6 +1367,47 @@ private fun VoiceChangerButton(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun GlassAction(
+    icon: ImageVector,
+    label: String,
+    tag: String,
+    active: Boolean = false,
+    activeColor: Color = DkGreen,
+    onClick: () -> Unit
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.width(62.dp)
+    ) {
+        IconButton(
+            onClick = onClick,
+            colors = IconButtonDefaults.iconButtonColors(
+                containerColor = if (active) activeColor else Color(0x33FFFFFF)
+            ),
+            modifier = Modifier
+                .size(48.dp)
+                .testTag(tag)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = Color.White,
+                modifier = Modifier.size(24.dp)
+            )
+        }
+        Spacer(modifier = Modifier.height(5.dp))
+        Text(
+            text = label,
+            color = Color.White,
+            fontSize = 10.sp,
+            maxLines = 2,
+            lineHeight = 12.sp,
+            textAlign = TextAlign.Center
+        )
     }
 }
 
