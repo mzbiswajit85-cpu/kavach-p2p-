@@ -119,6 +119,19 @@ import com.example.model.CallType
 import com.example.model.IndianLanguage
 import com.example.model.P2pConnectionStatus
 import com.example.service.P2pEngine
+import com.example.ui.theme.ToneLavender
+import com.example.ui.theme.ToneCyan
+import com.example.ui.theme.DkBackground
+import com.example.ui.theme.DkSurface
+import com.example.ui.theme.DkElevated
+import com.example.ui.theme.DkBorder
+import com.example.ui.theme.DkRed
+import com.example.ui.theme.DkRedBright
+import com.example.ui.theme.DkGreen
+import com.example.ui.theme.DkTextSecondary
+import com.example.ui.theme.DkTextMuted
+import com.example.ui.theme.BlackBackground
+import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.DarkRed
 import com.example.ui.theme.DarkSurface
 import com.example.ui.theme.DarkSurfaceBorder
@@ -158,10 +171,20 @@ fun CallingScreen(
     val isPaired = connectionStatus == P2pConnectionStatus.PAIRED_UNLOCKED
     val fullScreenVideo = callStatus == CallStatus.CONNECTED && callType == CallType.VIDEO
 
+    // full-screen video is dark: light status-bar icons there, dark icons on the light pages
+    val sbView = androidx.compose.ui.platform.LocalView.current
+    androidx.compose.runtime.DisposableEffect(fullScreenVideo) {
+        val w = (sbView.context as? android.app.Activity)?.window
+        if (w != null) androidx.core.view.WindowCompat.getInsetsController(w, sbView).isAppearanceLightStatusBars = true
+        onDispose {
+            if (w != null) androidx.core.view.WindowCompat.getInsetsController(w, sbView).isAppearanceLightStatusBars = true
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(if (fullScreenVideo) Color.Black else Color(0xFF07070A))
+            .background(if (fullScreenVideo) Color(0xFFE9ECF5) else Color.Transparent)
             .padding(if (fullScreenVideo) 0.dp else 16.dp)
             .testTag("calling_screen_container")
     ) {
@@ -270,10 +293,10 @@ private fun CallingDashboardView(
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(12.dp),
-            color = if (isPaired) Color(0xFF051C12) else Color(0xFF140707),
+            color = if (isPaired) Color(0xFFD9FBE8) else Color(0xFFFEECEC),
             border = androidx.compose.foundation.BorderStroke(
                 1.dp,
-                if (isPaired) EmeraldGreen.copy(alpha = 0.5f) else NeonRed.copy(alpha = 0.4f)
+                if (isPaired) Color(0xFFA7ECCB) else Color(0xFFFBC4C4)
             )
         ) {
             Row(
@@ -284,14 +307,14 @@ private fun CallingDashboardView(
                     modifier = Modifier
                         .size(10.dp)
                         .clip(CircleShape)
-                        .background(if (isPaired) EmeraldGreen else NeonRed)
+                        .background(if (isPaired) Color(0xFF0FA968) else NeonRed)
                 )
                 Spacer(modifier = Modifier.width(10.dp))
                 Column {
                     Text(
                         text = if (isPaired) UiText.get(currentLanguage, "pairing_ok") else UiText.get(currentLanguage, "pairing_fail"),
-                        color = if (isPaired) EmeraldGreen else NeonRedBright,
-                        fontSize = 12.sp,
+                        color = if (isPaired) Color(0xFF0A6E44) else NeonRedBright,
+                        fontSize = 15.sp,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
@@ -305,159 +328,29 @@ private fun CallingDashboardView(
 
         Spacer(modifier = Modifier.height(24.dp))
 
-        // Audio Call Card
-        Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 8.dp),
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = DarkSurfaceElevated),
-            border = androidx.compose.foundation.BorderStroke(
-                1.dp,
-                if (isPaired) EmeraldGreen.copy(alpha = 0.4f) else DarkSurfaceBorder
-            )
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(20.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(52.dp)
-                            .clip(CircleShape)
-                            .background(if (isPaired) Color(0xFF042B1A) else Color(0xFF1F1F26)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Call,
-                            contentDescription = "Audio Call Icon",
-                            tint = callIconTint,
-                            modifier = Modifier.size(28.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(16.dp))
-                    Column {
-                        Text(
-                            text = AppStrings.get(currentLanguage, "audio_call"),
-                            fontSize = 17.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (isPaired) Color.White else TextMuted
-                        )
-                        Text(
-                            text = if (isPaired) UiText.get(currentLanguage, "voice_stream") else UiText.get(currentLanguage, "locked_link"),
-                            fontSize = 12.sp,
-                            color = TextMuted
-                        )
-                    }
-                }
+        CallActionCard(
+            icon = Icons.Default.Call,
+            iconBg = Color(0xFFE7F0FF),
+            iconTint = Color(0xFF015FFC),
+            title = AppStrings.get(currentLanguage, "audio_call"),
+            subtitle = if (isPaired) UiText.get(currentLanguage, "voice_stream") else UiText.get(currentLanguage, "locked_link"),
+            buttonText = AppStrings.get(currentLanguage, "start_call"),
+            enabled = isPaired,
+            tag = "start_audio_call_btn",
+            onClick = onStartAudioCall
+        )
 
-                Button(
-                    onClick = onStartAudioCall,
-                    enabled = isPaired,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = EmeraldGreen,
-                        contentColor = Color.Black,
-                        disabledContainerColor = Color(0xFF1E1E26),
-                        disabledContentColor = Color.Gray
-                    ),
-                    modifier = Modifier.testTag("start_audio_call_btn")
-                ) {
-                    Icon(
-                        imageVector = if (isPaired) Icons.Default.Call else Icons.Default.Lock,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = AppStrings.get(currentLanguage, "start_call"),
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp
-                    )
-                }
-            }
-        }
-
-        // Video Call Card
-        Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 8.dp),
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = DarkSurfaceElevated),
-            border = androidx.compose.foundation.BorderStroke(
-                1.dp,
-                if (isPaired) EmeraldGreen.copy(alpha = 0.4f) else DarkSurfaceBorder
-            )
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(20.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(52.dp)
-                            .clip(CircleShape)
-                            .background(if (isPaired) Color(0xFF042B1A) else Color(0xFF1F1F26)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Videocam,
-                            contentDescription = "Video Call Icon",
-                            tint = callIconTint,
-                            modifier = Modifier.size(28.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(16.dp))
-                    Column {
-                        Text(
-                            text = AppStrings.get(currentLanguage, "video_call"),
-                            fontSize = 17.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (isPaired) Color.White else TextMuted
-                        )
-                        Text(
-                            text = if (isPaired) UiText.get(currentLanguage, "video_hd") else UiText.get(currentLanguage, "locked_link"),
-                            fontSize = 12.sp,
-                            color = TextMuted
-                        )
-                    }
-                }
-
-                Button(
-                    onClick = onStartVideoCall,
-                    enabled = isPaired,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = EmeraldGreen,
-                        contentColor = Color.Black,
-                        disabledContainerColor = Color(0xFF1E1E26),
-                        disabledContentColor = Color.Gray
-                    ),
-                    modifier = Modifier.testTag("start_video_call_btn")
-                ) {
-                    Icon(
-                        imageVector = if (isPaired) Icons.Default.Videocam else Icons.Default.Lock,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = AppStrings.get(currentLanguage, "start_call"),
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp
-                    )
-                }
-            }
-        }
+        CallActionCard(
+            icon = Icons.Default.Videocam,
+            iconBg = Color(0xFFF1E8FF),
+            iconTint = Color(0xFF8B22FC),
+            title = AppStrings.get(currentLanguage, "video_call"),
+            subtitle = if (isPaired) UiText.get(currentLanguage, "video_hd") else UiText.get(currentLanguage, "locked_link"),
+            buttonText = AppStrings.get(currentLanguage, "start_call"),
+            enabled = isPaired,
+            tag = "start_video_call_btn",
+            onClick = onStartVideoCall
+        )
 
         // Call Recordings Section
         if (recordings.isNotEmpty()) {
@@ -475,7 +368,7 @@ private fun CallingDashboardView(
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
                     text = AppStrings.get(currentLanguage, "recordings_title"),
-                    color = Color.White,
+                    color = TextPrimary,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold
                 )
@@ -502,7 +395,7 @@ private fun CallingDashboardView(
                             Column {
                                 Text(
                                     text = "${UiText.get(currentLanguage, "call_with")} ${rec.peerName}",
-                                    color = Color.White,
+                                    color = TextPrimary,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.SemiBold
                                 )
@@ -524,7 +417,7 @@ private fun CallingDashboardView(
                                 Icon(
                                     imageVector = if (playingId == rec.id) Icons.Default.Stop else Icons.Default.PlayArrow,
                                     contentDescription = "Play/Stop",
-                                    tint = Color.Black,
+                                    tint = Color.White,
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
@@ -532,6 +425,64 @@ private fun CallingDashboardView(
                     }
                 }
             }
+        }
+    }
+}
+
+/** One big white call card: round icon, divider, title + subtitle, blue-violet Start Call pill. */
+@Composable
+private fun CallActionCard(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    iconBg: Color,
+    iconTint: Color,
+    title: String,
+    subtitle: String,
+    buttonText: String,
+    enabled: Boolean,
+    tag: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp),
+        shape = RoundedCornerShape(22.dp),
+        color = Color.White,
+        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFDCE6FC)),
+        shadowElevation = 4.dp
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier.size(66.dp).clip(CircleShape).background(iconBg.copy(alpha = 0.45f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier.size(54.dp).clip(CircleShape).background(iconBg),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(icon, contentDescription = title, tint = if (enabled) iconTint else TextMuted, modifier = Modifier.size(26.dp))
+                }
+            }
+            Spacer(modifier = Modifier.width(10.dp))
+            Box(modifier = Modifier.width(1.dp).height(42.dp).background(Color(0xFFDCE6FC)))
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(text = title, fontSize = 19.sp, fontWeight = FontWeight.Bold, color = if (enabled) TextPrimary else TextMuted)
+                Text(text = subtitle, fontSize = 12.sp, color = TextSecondary)
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            com.example.ui.components.KavachGradientPill(
+                text = buttonText,
+                icon = if (enabled) icon else Icons.Default.Lock,
+                onClick = onClick,
+                enabled = enabled,
+                modifier = Modifier.testTag(tag)
+            )
         }
     }
 }
@@ -580,23 +531,22 @@ internal fun BouncingRingingView(
     ) {
         Text(
             text = if (isIncoming) UiText.get(currentLanguage, "incoming_call") else AppStrings.get(currentLanguage, "calling_peer"),
-            color = EmeraldGreen,
-            fontSize = 18.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 1.5.sp
+            color = TextPrimary,
+            fontSize = 24.sp,
+            fontWeight = FontWeight.ExtraBold
         )
 
         Spacer(modifier = Modifier.height(8.dp))
         Text(
             text = peerName,
-            color = Color.White,
+            color = TextPrimary,
             fontSize = 24.sp,
             fontWeight = FontWeight.ExtraBold
         )
 
         Text(
             text = if (callType == CallType.VIDEO) UiText.get(currentLanguage, "direct_video") else UiText.get(currentLanguage, "direct_audio"),
-            color = TextMuted,
+            color = DkTextMuted,
             fontSize = 13.sp,
             modifier = Modifier.padding(top = 4.dp)
         )
@@ -611,30 +561,16 @@ internal fun BouncingRingingView(
                     .size(160.dp)
                     .scale(rippleScale)
                     .clip(CircleShape)
-                    .border(2.dp, EmeraldGreen.copy(alpha = (1.7f - rippleScale).coerceIn(0f, 0.8f)), CircleShape)
+                    .border(2.dp, DkGreen.copy(alpha = (1.7f - rippleScale).coerceIn(0f, 0.8f)), CircleShape)
             )
 
-            // Inner bouncing button/avatar
-            Box(
-                modifier = Modifier
-                    .size(120.dp)
-                    .scale(bounceScale)
-                    .clip(CircleShape)
-                    .background(
-                        Brush.radialGradient(
-                            colors = listOf(Color(0xFF00E676), Color(0xFF045831), Color(0xFF021B0F))
-                        )
-                    )
-                    .border(3.dp, EmeraldGreen, CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = if (callType == CallType.VIDEO) Icons.Default.Videocam else Icons.Default.Call,
-                    contentDescription = "Calling Avatar",
-                    tint = Color.White,
-                    modifier = Modifier.size(54.dp)
-                )
-            }
+            // Inner bouncing glowing orb (your picture), with the same icon fallback
+            com.example.ui.components.KavachOrb(
+                drawableName = if (callType == CallType.VIDEO) "user_incoming_video_orb" else "user_audio_orb_clean",
+                fallbackIcon = if (callType == CallType.VIDEO) Icons.Default.Videocam else Icons.Default.Call,
+                size = 150.dp,
+                modifier = Modifier.scale(bounceScale)
+            )
         }
 
         Spacer(modifier = Modifier.height(60.dp))
@@ -644,7 +580,7 @@ internal fun BouncingRingingView(
             // PHONE IS LOCKED: the call can only be ended from here. To answer, unlock the phone first.
             Text(
                 text = if (bn) "রিসিভ করতে আগে ফোন আনলক করুন" else "Unlock the phone to answer",
-                color = TextMuted,
+                color = DkTextMuted,
                 fontSize = 13.sp,
                 textAlign = TextAlign.Center,
                 modifier = Modifier
@@ -659,7 +595,7 @@ internal fun BouncingRingingView(
             ) {
                 IconButton(
                     onClick = onDecline,
-                    colors = IconButtonDefaults.iconButtonColors(containerColor = NeonRed),
+                    colors = IconButtonDefaults.iconButtonColors(containerColor = DkRed),
                     modifier = Modifier
                         .size(64.dp)
                         .testTag("decline_call_btn")
@@ -673,16 +609,16 @@ internal fun BouncingRingingView(
                 }
                 IconButton(
                     onClick = onUnlock,
-                    colors = IconButtonDefaults.iconButtonColors(containerColor = DarkSurfaceElevated),
+                    colors = IconButtonDefaults.iconButtonColors(containerColor = DkElevated),
                     modifier = Modifier
                         .size(64.dp)
-                        .border(2.dp, EmeraldGreen, CircleShape)
+                        .border(2.dp, DkGreen, CircleShape)
                         .testTag("unlock_to_answer_btn")
                 ) {
                     Icon(
                         imageVector = Icons.Default.Lock,
                         contentDescription = "Unlock",
-                        tint = EmeraldGreen,
+                        tint = DkGreen,
                         modifier = Modifier.size(30.dp)
                     )
                 }
@@ -696,7 +632,7 @@ internal fun BouncingRingingView(
                 // Red decline
                 IconButton(
                     onClick = onDecline,
-                    colors = IconButtonDefaults.iconButtonColors(containerColor = NeonRed),
+                    colors = IconButtonDefaults.iconButtonColors(containerColor = DkRed),
                     modifier = Modifier
                         .size(64.dp)
                         .testTag("decline_call_btn")
@@ -712,7 +648,7 @@ internal fun BouncingRingingView(
                 // Green accept
                 IconButton(
                     onClick = onAccept,
-                    colors = IconButtonDefaults.iconButtonColors(containerColor = EmeraldGreen),
+                    colors = IconButtonDefaults.iconButtonColors(containerColor = DkGreen),
                     modifier = Modifier
                         .size(64.dp)
                         .testTag("accept_call_btn")
@@ -720,7 +656,7 @@ internal fun BouncingRingingView(
                     Icon(
                         imageVector = Icons.Default.Call,
                         contentDescription = "Accept Call",
-                        tint = Color.Black,
+                        tint = Color.White,
                         modifier = Modifier.size(32.dp)
                     )
                 }
@@ -729,7 +665,7 @@ internal fun BouncingRingingView(
             // Outgoing: prominent Red Disconnect button
             IconButton(
                 onClick = onDecline,
-                colors = IconButtonDefaults.iconButtonColors(containerColor = NeonRed),
+                colors = IconButtonDefaults.iconButtonColors(containerColor = DkRed),
                 modifier = Modifier
                     .size(68.dp)
                     .testTag("cancel_call_btn")
@@ -744,7 +680,7 @@ internal fun BouncingRingingView(
             Spacer(modifier = Modifier.height(10.dp))
             Text(
                 text = AppStrings.get(currentLanguage, "end_call"),
-                color = NeonRedBright,
+                color = DkRedBright,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Bold
             )
@@ -792,21 +728,21 @@ private fun ActiveAudioCallView(
         ) {
             Text(
                 text = AppStrings.get(currentLanguage, "call_connected"),
-                color = EmeraldGreen,
+                color = DkGreen,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = peerName,
-                color = Color.White,
+                color = TextPrimary,
                 fontSize = 26.sp,
                 fontWeight = FontWeight.Bold
             )
             Spacer(modifier = Modifier.height(8.dp))
             Text(
                 text = durationFormatted,
-                color = EmeraldGreen,
+                color = DkGreen,
                 fontSize = 18.sp,
                 fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.Medium
@@ -817,19 +753,19 @@ private fun ActiveAudioCallView(
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
-                        .background(Color(0xFF2E0909), RoundedCornerShape(12.dp))
+                        .background(Color(0xFFFDECEC), RoundedCornerShape(12.dp))
                         .padding(horizontal = 10.dp, vertical = 4.dp)
                 ) {
                     Box(
                         modifier = Modifier
                             .size(8.dp)
                             .clip(CircleShape)
-                            .background(NeonRedBright)
+                            .background(DkRedBright)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = AppStrings.get(currentLanguage, "recording_active"),
-                        color = NeonRedBright,
+                        color = DkRedBright,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold
                     )
@@ -837,22 +773,12 @@ private fun ActiveAudioCallView(
             }
         }
 
-        // Center visualizer icon
-        Box(
-            modifier = Modifier
-                .size(130.dp)
-                .clip(CircleShape)
-                .background(Color(0xFF041E12))
-                .border(2.dp, EmeraldGreen, CircleShape),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Default.VoiceChat,
-                contentDescription = null,
-                tint = EmeraldGreen,
-                modifier = Modifier.size(60.dp)
-            )
-        }
+        // Center glowing orb
+        com.example.ui.components.KavachOrb(
+            drawableName = "user_audio_orb_clean",
+            fallbackIcon = Icons.Default.VoiceChat,
+            size = 190.dp
+        )
 
         // Audio controls row + prominent red disconnect button
         Column(
@@ -869,7 +795,7 @@ private fun ActiveAudioCallView(
                     IconButton(
                         onClick = onToggleMic,
                         colors = IconButtonDefaults.iconButtonColors(
-                            containerColor = if (isMicMuted) NeonRed else DarkSurfaceElevated
+                            containerColor = if (isMicMuted) DkRed else DkElevated
                         ),
                         modifier = Modifier
                             .size(56.dp)
@@ -878,14 +804,14 @@ private fun ActiveAudioCallView(
                         Icon(
                             imageVector = if (isMicMuted) Icons.Default.MicOff else Icons.Default.Mic,
                             contentDescription = "Mute Mic",
-                            tint = Color.White,
+                            tint = if (isMicMuted) Color.White else TextPrimary,
                             modifier = Modifier.size(28.dp)
                         )
                     }
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = if (isMicMuted) AppStrings.get(currentLanguage, "mic_unmute") else AppStrings.get(currentLanguage, "mic_mute"),
-                        color = TextSecondary,
+                        color = DkTextSecondary,
                         fontSize = 11.sp
                     )
                 }
@@ -895,7 +821,7 @@ private fun ActiveAudioCallView(
                     IconButton(
                         onClick = onToggleLoudspeaker,
                         colors = IconButtonDefaults.iconButtonColors(
-                            containerColor = if (isLoudspeaker) EmeraldGreen else DarkSurfaceElevated
+                            containerColor = if (isLoudspeaker) DkGreen else DkElevated
                         ),
                         modifier = Modifier
                             .size(56.dp)
@@ -904,14 +830,14 @@ private fun ActiveAudioCallView(
                         Icon(
                             imageVector = if (isLoudspeaker) Icons.Default.VolumeUp else Icons.Default.PhoneInTalk,
                             contentDescription = "Speaker",
-                            tint = Color.White,
+                            tint = if (isLoudspeaker) Color.White else TextPrimary,
                             modifier = Modifier.size(28.dp)
                         )
                     }
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = if (isLoudspeaker) AppStrings.get(currentLanguage, "speaker_loud") else AppStrings.get(currentLanguage, "speaker_ear"),
-                        color = TextSecondary,
+                        color = DkTextSecondary,
                         fontSize = 11.sp
                     )
                 }
@@ -921,7 +847,7 @@ private fun ActiveAudioCallView(
                     IconButton(
                         onClick = onToggleRecord,
                         colors = IconButtonDefaults.iconButtonColors(
-                            containerColor = if (isRecording) NeonRed else DarkSurfaceElevated
+                            containerColor = if (isRecording) DkRed else DkElevated
                         ),
                         modifier = Modifier
                             .size(56.dp)
@@ -930,14 +856,14 @@ private fun ActiveAudioCallView(
                         Icon(
                             imageVector = Icons.Default.FiberManualRecord,
                             contentDescription = "Record Call",
-                            tint = if (isRecording) Color.White else NeonRed,
+                            tint = if (isRecording) Color.White else DkRed,
                             modifier = Modifier.size(28.dp)
                         )
                     }
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = if (isRecording) AppStrings.get(currentLanguage, "stop_record") else AppStrings.get(currentLanguage, "start_record"),
-                        color = TextSecondary,
+                        color = DkTextSecondary,
                         fontSize = 11.sp
                     )
                 }
@@ -953,13 +879,13 @@ private fun ActiveAudioCallView(
                         onExpandedChange = { voiceMenuOpen = it },
                         onSetMyVoice = onSetMyVoice,
                         onSetTheirVoice = onSetTheirVoice,
-                        idleColor = DarkSurfaceElevated,
+                        idleColor = DkElevated,
                         size = 56.dp
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = VoiceText.button(currentLanguage),
-                        color = TextSecondary,
+                        color = DkTextSecondary,
                         fontSize = 11.sp
                     )
                 }
@@ -971,7 +897,7 @@ private fun ActiveAudioCallView(
             Button(
                 onClick = onEndCall,
                 shape = CircleShape,
-                colors = ButtonDefaults.buttonColors(containerColor = NeonRed),
+                colors = ButtonDefaults.buttonColors(containerColor = DkRed),
                 modifier = Modifier
                     .size(68.dp)
                     .testTag("disconnect_call_btn")
@@ -986,7 +912,7 @@ private fun ActiveAudioCallView(
             Spacer(modifier = Modifier.height(8.dp))
             Text(
                 text = AppStrings.get(currentLanguage, "end_call"),
-                color = NeonRedBright,
+                color = DkRedBright,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Bold
             )
@@ -1084,7 +1010,7 @@ private fun ActiveVideoCallView(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black)
+            .background(Color(0xFFE9ECF5))
             .testTag("active_video_call_view")
     ) {
         val density = LocalDensity.current
@@ -1109,7 +1035,7 @@ private fun ActiveVideoCallView(
         if (!isScreenSharing && mainTrack == null) {
             Text(
                 text = AppStrings.get(currentLanguage, "waiting_video"),
-                color = TextMuted,
+                color = DkTextMuted,
                 fontSize = 16.sp,
                 modifier = Modifier.align(Alignment.Center)
             )
@@ -1184,8 +1110,8 @@ private fun ActiveVideoCallView(
                         .statusBarsPadding()
                         .padding(top = 12.dp),
                     shape = RoundedCornerShape(20.dp),
-                    color = Color.Black.copy(alpha = 0.65f),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.2f))
+                    color = Color.White.copy(alpha = 0.9f),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFD5DBEE))
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -1195,12 +1121,12 @@ private fun ActiveVideoCallView(
                             modifier = Modifier
                                 .size(8.dp)
                                 .clip(CircleShape)
-                                .background(EmeraldGreen)
+                                .background(DkGreen)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = "$peerName • $durationFormatted",
-                            color = Color.White,
+                            color = TextPrimary,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -1211,7 +1137,7 @@ private fun ActiveVideoCallView(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .background(Color.Black.copy(alpha = 0.45f))
+                        .background(Color.White.copy(alpha = 0.7f))
                         .padding(horizontal = 8.dp, vertical = 16.dp),
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically
@@ -1219,29 +1145,29 @@ private fun ActiveVideoCallView(
                     VideoCallButton(
                         icon = Icons.Default.Cameraswitch,
                         description = "Switch Camera",
-                        containerColor = Color(0xFF222230),
-                        iconTint = EmeraldGreen,
+                        containerColor = Color(0xFFE3E6F0),
+                        iconTint = DkGreen,
                         tag = "switch_camera_side_btn"
                     ) { onSwitchCamera(); interactionTick++ }
 
                     VideoCallButton(
                         icon = if (isMicMuted) Icons.Default.MicOff else Icons.Default.Mic,
                         description = "Mute Mic",
-                        containerColor = if (isMicMuted) NeonRed else Color(0xFF222230),
+                        containerColor = if (isMicMuted) DkRed else Color(0xFFE3E6F0),
                         tag = "mic_side_btn"
                     ) { onToggleMic(); interactionTick++ }
 
                     VideoCallButton(
                         icon = if (isSpeakerMuted) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
                         description = "Speaker",
-                        containerColor = if (isSpeakerMuted) NeonRed else Color(0xFF222230),
+                        containerColor = if (isSpeakerMuted) DkRed else Color(0xFFE3E6F0),
                         tag = "speaker_mute_side_btn"
                     ) { onToggleSpeakerMute(); interactionTick++ }
 
                     VideoCallButton(
                         icon = if (isVideoEnabled) Icons.Default.Videocam else Icons.Default.VideocamOff,
                         description = "Toggle Video",
-                        containerColor = if (!isVideoEnabled) NeonRed else Color(0xFF222230),
+                        containerColor = if (!isVideoEnabled) DkRed else Color(0xFFE3E6F0),
                         tag = "video_toggle_side_btn"
                     ) { onToggleVideo(); interactionTick++ }
 
@@ -1249,8 +1175,8 @@ private fun ActiveVideoCallView(
                         VideoCallButton(
                             icon = if (isScreenSharing) Icons.Default.StopScreenShare else Icons.Default.ScreenShare,
                             description = "Share Screen",
-                            containerColor = if (isScreenSharing) EmeraldGreen else Color(0xFF222230),
-                            iconTint = if (isScreenSharing) Color.Black else Color.White,
+                            containerColor = if (isScreenSharing) DkGreen else Color(0xFFE3E6F0),
+                            iconTint = if (isScreenSharing) Color.White else TextPrimary,
                             tag = "screen_share_btn"
                         ) { onToggleScreenShare(); interactionTick++ }
                     }
@@ -1263,14 +1189,14 @@ private fun ActiveVideoCallView(
                         onExpandedChange = { voiceMenuOpen = it; interactionTick++ },
                         onSetMyVoice = onSetMyVoice,
                         onSetTheirVoice = onSetTheirVoice,
-                        idleColor = Color(0xFF222230),
+                        idleColor = Color(0xFFE3E6F0),
                         size = 48.dp
                     )
 
                     VideoCallButton(
                         icon = Icons.Default.CallEnd,
                         description = "End Call",
-                        containerColor = NeonRed,
+                        containerColor = DkRed,
                         tag = "end_video_call_btn",
                         size = 56.dp
                     ) { onEndCall() }
@@ -1301,7 +1227,7 @@ private fun VoiceChangerButton(
         IconButton(
             onClick = { onExpandedChange(true) },
             colors = IconButtonDefaults.iconButtonColors(
-                containerColor = if (active) EmeraldGreen else idleColor
+                containerColor = if (active) DkGreen else idleColor
             ),
             modifier = Modifier
                 .size(size)
@@ -1310,7 +1236,7 @@ private fun VoiceChangerButton(
             Icon(
                 imageVector = Icons.Default.VoiceChat,
                 contentDescription = VoiceText.description(lang),
-                tint = if (active) Color.Black else Color.White,
+                tint = if (active) Color.White else TextPrimary,
                 modifier = Modifier.size(if (size > 50.dp) 28.dp else 24.dp)
             )
         }
@@ -1347,7 +1273,7 @@ private fun VideoCallButton(
     description: String,
     containerColor: Color,
     tag: String,
-    iconTint: Color = Color.White,
+    iconTint: Color = TextPrimary,
     size: androidx.compose.ui.unit.Dp = 48.dp,
     onClick: () -> Unit
 ) {
