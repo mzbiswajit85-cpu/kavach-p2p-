@@ -27,6 +27,10 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.outlined.Call
+import androidx.compose.material.icons.outlined.Chat
+import androidx.compose.material.icons.outlined.Sensors
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Chat
@@ -59,6 +63,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
@@ -73,6 +78,8 @@ import com.example.model.DeviceManager
 import com.example.model.IndianLanguage
 import com.example.model.P2pConnectionStatus
 import com.example.service.P2pEngine
+import com.example.ui.theme.PageBrush
+import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.BlackBackground
 import com.example.ui.theme.DarkSurface
 import com.example.ui.theme.DarkSurfaceBorder
@@ -143,65 +150,21 @@ fun MainDashboardScreen(
     BackHandler(enabled = incomingRinging) { }
 
     Box(modifier = Modifier.fillMaxSize()) {
+    com.example.ui.components.KavachAmbientBackground(showBottomWave = !inVideoCall)
     Scaffold(
         modifier = Modifier
             .fillMaxSize()
-            .background(BlackBackground)
-            .then(if (inVideoCall) Modifier else Modifier.statusBarsPadding())
             .testTag("main_dashboard_scaffold"),
-        containerColor = BlackBackground,
+        containerColor = Color.Transparent,
         topBar = {
-            if (!inVideoCall) Surface(
-                modifier = Modifier.fillMaxWidth(),
-                color = DarkSurface,
-                border = androidx.compose.foundation.BorderStroke(0.dp, Color.Transparent)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(12.dp)
-                                .clip(CircleShape)
-                                .background(if (isPaired) EmeraldGreen else NeonRed)
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column {
-                            Text(
-                                text = AppStrings.get(currentLanguage, "app_title"),
-                                color = Color.White,
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Bold,
-                                fontFamily = FontFamily.Monospace
-                            )
-                            Text(
-                                text = if (isPaired) UiText.get(currentLanguage, "pairing_ok") else UiText.get(currentLanguage, "pairing_fail"),
-                                color = if (isPaired) EmeraldGreen else TextMuted,
-                                fontSize = 11.sp
-                            )
-                        }
-                    }
-
-                    // Top Action Icons
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box {
-                            IconButton(
-                                onClick = { showLanguageMenu = true },
-                                modifier = Modifier.testTag("top_language_btn")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Language,
-                                    contentDescription = "Language",
-                                    tint = if (isPaired) EmeraldGreen else NeonRed
-                                )
-                            }
-
-                            DropdownMenu(
+            if (!inVideoCall) Box(modifier = Modifier.fillMaxWidth()) {
+                com.example.ui.components.KavachTopBar(
+                    subtitle = if (isPaired) UiText.get(currentLanguage, "pairing_ok") else UiText.get(currentLanguage, "pairing_fail"),
+                    isStatusPositive = isPaired,
+                    onLanguageClick = { showLanguageMenu = true }
+                )
+                Box(modifier = Modifier.align(androidx.compose.ui.Alignment.TopEnd)) {
+                    DropdownMenu(
                                 expanded = showLanguageMenu,
                                 onDismissRequest = { showLanguageMenu = false },
                                 modifier = Modifier
@@ -213,7 +176,7 @@ fun MainDashboardScreen(
                                         text = {
                                             Text(
                                                 text = "${lang.nativeName} (${lang.displayName})",
-                                                color = if (lang == currentLanguage) EmeraldGreen else Color.White,
+                                                color = if (lang == currentLanguage) EmeraldGreen else TextPrimary,
                                                 fontWeight = if (lang == currentLanguage) FontWeight.Bold else FontWeight.Normal,
                                                 fontSize = 14.sp
                                             )
@@ -225,18 +188,18 @@ fun MainDashboardScreen(
                                     )
                                 }
                             }
-                        }
-                    }
                 }
             }
         },
         bottomBar = {
             if (!inVideoCall) NavigationBar(
                 modifier = Modifier
+                    .shadow(14.dp, RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp))
+                    .clip(RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp))
                     .navigationBarsPadding()
                     .testTag("bottom_nav_bar"),
                 containerColor = DarkSurface,
-                tonalElevation = 8.dp
+                tonalElevation = 0.dp
             ) {
                 val callIconColor = if (isPaired) EmeraldGreen else Color.Gray
 
@@ -245,7 +208,7 @@ fun MainDashboardScreen(
                     onClick = { selectedTab = 0 },
                     icon = {
                         Icon(
-                            imageVector = Icons.Default.Call,
+                            imageVector = if (selectedTab == 0) Icons.Default.Call else Icons.Outlined.Call,
                             contentDescription = "Calls",
                             tint = if (selectedTab == 0) callIconColor else TextMuted
                         )
@@ -262,7 +225,7 @@ fun MainDashboardScreen(
                         selectedTextColor = if (isPaired) EmeraldGreen else NeonRedBright,
                         unselectedIconColor = TextMuted,
                         unselectedTextColor = TextMuted,
-                        indicatorColor = if (isPaired) Color(0xFF072B1A) else Color(0xFF260D0D)
+                        indicatorColor = if (isPaired) Color(0xFFEEEFFE) else Color(0xFFFDECEC)
                     ),
                     modifier = Modifier.testTag("nav_item_calls")
                 )
@@ -272,7 +235,7 @@ fun MainDashboardScreen(
                     onClick = { selectedTab = 1 },
                     icon = {
                         Icon(
-                            imageVector = Icons.Default.Chat,
+                            imageVector = if (selectedTab == 1) Icons.Default.Chat else Icons.Outlined.Chat,
                             contentDescription = "Chat",
                             tint = if (selectedTab == 1) EmeraldGreen else TextMuted
                         )
@@ -289,7 +252,7 @@ fun MainDashboardScreen(
                         selectedTextColor = EmeraldGreen,
                         unselectedIconColor = TextMuted,
                         unselectedTextColor = TextMuted,
-                        indicatorColor = Color(0xFF072B1A)
+                        indicatorColor = Color(0xFFEEEFFE)
                     ),
                     modifier = Modifier.testTag("nav_item_chat")
                 )
@@ -299,7 +262,7 @@ fun MainDashboardScreen(
                     onClick = { selectedTab = 2 },
                     icon = {
                         Icon(
-                            imageVector = Icons.Default.Sensors,
+                            imageVector = if (selectedTab == 2) Icons.Default.Sensors else Icons.Outlined.Sensors,
                             contentDescription = "Sensors",
                             tint = if (selectedTab == 2) NeonRedBright else TextMuted
                         )
@@ -316,7 +279,7 @@ fun MainDashboardScreen(
                         selectedTextColor = NeonRedBright,
                         unselectedIconColor = TextMuted,
                         unselectedTextColor = TextMuted,
-                        indicatorColor = Color(0xFF260D0D)
+                        indicatorColor = Color(0xFFFDECEC)
                     ),
                     modifier = Modifier.testTag("nav_item_sensors")
                 )
@@ -326,9 +289,9 @@ fun MainDashboardScreen(
                     onClick = { selectedTab = 3 },
                     icon = {
                         Icon(
-                            imageVector = Icons.Default.Settings,
+                            imageVector = if (selectedTab == 3) Icons.Default.Settings else Icons.Outlined.Settings,
                             contentDescription = "Settings",
-                            tint = if (selectedTab == 3) Color.White else TextMuted
+                            tint = if (selectedTab == 3) TextPrimary else TextMuted
                         )
                     },
                     label = {
@@ -339,11 +302,11 @@ fun MainDashboardScreen(
                         )
                     },
                     colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = Color.White,
-                        selectedTextColor = Color.White,
+                        selectedIconColor = TextPrimary,
+                        selectedTextColor = TextPrimary,
                         unselectedIconColor = TextMuted,
                         unselectedTextColor = TextMuted,
-                        indicatorColor = Color(0xFF222230)
+                        indicatorColor = Color(0xFFE3E6F0)
                     ),
                     modifier = Modifier.testTag("nav_item_settings")
                 )
@@ -407,7 +370,7 @@ fun MainDashboardScreen(
             ) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = Color(0xFF240606),
+                    color = Color(0xFFFDECEC),
                     border = androidx.compose.foundation.BorderStroke(1.5.dp, NeonRedBright),
                     shadowElevation = 8.dp
                 ) {
@@ -424,7 +387,7 @@ fun MainDashboardScreen(
                         Spacer(modifier = Modifier.width(10.dp))
                         Text(
                             text = activeAlertText ?: "",
-                            color = Color.White,
+                            color = TextPrimary,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -451,7 +414,7 @@ fun MainDashboardScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0xFF07070A))
+                .background(PageBrush)
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .padding(16.dp)
