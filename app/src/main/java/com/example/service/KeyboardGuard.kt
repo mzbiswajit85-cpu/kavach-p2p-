@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.IndianLanguage
 import com.example.model.UiText
+import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.NeonRed
 import kotlinx.coroutines.delay
 
@@ -106,13 +107,13 @@ fun KeyboardBlockedNotice(lang: IndianLanguage) {
         modifier = Modifier
             .fillMaxWidth()
             .padding(bottom = 12.dp)
-            .background(Color(0xFF2A0A0A), RoundedCornerShape(10.dp))
+            .background(Color(0xFFFDECEC), RoundedCornerShape(10.dp))
             .border(1.dp, NeonRed, RoundedCornerShape(10.dp))
             .padding(12.dp)
     ) {
         Text(
             text = UiText.get(lang, "keyboard_blocked_msg"),
-            color = Color.White,
+            color = TextPrimary,
             fontSize = 13.sp,
             lineHeight = 18.sp
         )
