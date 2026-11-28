@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -53,6 +56,9 @@ import com.example.model.DetectionTriggerType
 import com.example.model.IndianLanguage
 import com.example.model.P2pConnectionStatus
 import com.example.service.P2pEngine
+import com.example.ui.theme.PageBrush
+import com.example.ui.theme.ToneCyan
+import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.DarkRed
 import com.example.ui.theme.DarkSurfaceBorder
 import com.example.ui.theme.DarkSurfaceElevated
@@ -83,42 +89,49 @@ fun DetectionsScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF07070A))
             .padding(16.dp)
             .testTag("detections_screen_container")
     ) {
         // Status Bar
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(12.dp),
-            color = if (isPaired) Color(0xFF061A11) else Color(0xFF140707),
+            shape = RoundedCornerShape(18.dp),
+            color = if (isPaired) Color(0xFFD9FBE8) else Color(0xFFFEECEC),
             border = androidx.compose.foundation.BorderStroke(
                 1.dp,
-                if (isPaired) EmeraldGreen.copy(alpha = 0.5f) else NeonRed.copy(alpha = 0.4f)
+                if (isPaired) Color(0xFFA7ECCB) else Color(0xFFFBC4C4)
             )
         ) {
             Row(
-                modifier = Modifier.padding(14.dp),
+                modifier = Modifier.padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
                     modifier = Modifier
-                        .size(10.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
-                        .background(if (isPaired) EmeraldGreen else NeonRed)
-                )
-                Spacer(modifier = Modifier.width(10.dp))
+                        .background(if (isPaired) Color(0xFFBDF3D6) else Color(0xFFFBD5D5)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.VerifiedUser,
+                        contentDescription = null,
+                        tint = if (isPaired) Color(0xFF0FA968) else NeonRed,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
                 Column {
                     Text(
                         text = if (isPaired) UiText.get(currentLanguage, "sensor_guard") else AppStrings.get(currentLanguage, "status_unpaired"),
-                        color = if (isPaired) EmeraldGreen else NeonRedBright,
-                        fontSize = 13.sp,
+                        color = if (isPaired) Color(0xFF0A6E44) else NeonRedBright,
+                        fontSize = 17.sp,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
                         text = if (isPaired) UiText.get(currentLanguage, "sensors_armed") else UiText.get(currentLanguage, "sensors_locked"),
-                        color = TextSecondary,
-                        fontSize = 11.sp
+                        color = if (isPaired) Color(0xFF1F5E43) else TextSecondary,
+                        fontSize = 12.sp
                     )
                 }
             }
@@ -193,7 +206,7 @@ fun DetectionsScreen(
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
                         text = UiText.get(currentLanguage, "audit_log"),
-                        color = Color.White,
+                        color = TextPrimary,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold
                     )
@@ -206,7 +219,7 @@ fun DetectionsScreen(
                             .fillMaxWidth()
                             .padding(vertical = 4.dp),
                         shape = RoundedCornerShape(10.dp),
-                        color = Color(0xFF170909),
+                        color = Color(0xFFFDECEC),
                         border = androidx.compose.foundation.BorderStroke(1.dp, NeonRed.copy(alpha = 0.5f))
                     ) {
                         Row(
@@ -233,7 +246,7 @@ fun DetectionsScreen(
                                 )
                                 Text(
                                     text = log.description,
-                                    color = Color.White,
+                                    color = TextPrimary,
                                     fontSize = 11.sp
                                 )
                             }
@@ -260,67 +273,58 @@ private fun DetectionCard(
     onToggle: (Boolean) -> Unit,
     currentLanguage: IndianLanguage
 ) {
-    Card(
+    Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = DarkSurfaceElevated),
-        border = androidx.compose.foundation.BorderStroke(
-            1.dp,
-            if (isPaired) EmeraldGreen.copy(alpha = 0.35f) else DarkSurfaceBorder
-        )
+        shape = RoundedCornerShape(22.dp),
+        color = Color.White,
+        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFDCE6FC)),
+        shadowElevation = 4.dp
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(if (isPaired) Color(0xFF082E1E) else Color(0xFF1E1E28)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = title,
-                            tint = if (isPaired) EmeraldGreen else TextMuted,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column {
-                        Text(
-                            text = title,
-                            color = Color.White,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = description,
-                            color = TextMuted,
-                            fontSize = 11.sp,
-                            lineHeight = 15.sp
-                        )
-                    }
+                Box(
+                    modifier = Modifier
+                        .size(56.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFFE7F0FF)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = title,
+                        tint = if (isPaired) Color(0xFF015FFC) else TextMuted,
+                        modifier = Modifier.size(28.dp)
+                    )
                 }
-
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        color = TextPrimary,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = description,
+                        color = TextSecondary,
+                        fontSize = 13.sp,
+                        lineHeight = 17.sp
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Switch(
                         checked = isOn,
                         onCheckedChange = onToggle,
                         colors = SwitchDefaults.colors(
-                            checkedTrackColor = EmeraldGreen,
-                            uncheckedTrackColor = Color(0xFF3A3A48)
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = Color(0xFF3B3BF5),
+                            uncheckedThumbColor = Color.White,
+                            uncheckedTrackColor = Color(0xFFC9CDDD)
                         )
-                    )
-                    Text(
-                        text = if (isOn) UiText.get(currentLanguage, "on") else UiText.get(currentLanguage, "off"),
-                        color = if (isOn) EmeraldGreen else TextMuted,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold
                     )
                     if (!isPaired) {
                         Icon(
@@ -335,57 +339,66 @@ private fun DetectionCard(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Real-time telemetry gauge
+            // Real-time telemetry: monospace line + blue-violet gradient bar (green when fully armed)
+            val armedFull = progressValue >= 1f
             Text(
                 text = if (isOn) telemetryText else UiText.get(currentLanguage, "detection_off"),
-                color = if (isPaired) EmeraldGreen else TextMuted,
-                fontSize = 11.sp,
+                color = if (!isPaired) TextMuted else if (armedFull) Color(0xFF0A7A3E) else Color(0xFF015FFC),
+                fontSize = 16.sp,
                 fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.Medium
+                fontWeight = FontWeight.Bold
             )
-            Spacer(modifier = Modifier.height(4.dp))
-            LinearProgressIndicator(
-                progress = { if (isPaired) progressValue else 0f },
+            Spacer(modifier = Modifier.height(8.dp))
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(5.dp)
-                    .clip(RoundedCornerShape(3.dp)),
-                color = if (progressValue > 0.8f) NeonRed else EmeraldGreen,
-                trackColor = Color(0xFF222230)
-            )
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(Color(0xFFE3E6F0))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(if (isPaired) progressValue.coerceIn(0.02f, 1f) else 0.02f)
+                        .fillMaxHeight()
+                        .background(
+                            if (armedFull) Brush.horizontalGradient(listOf(Color(0xFF0FA968), Color(0xFF087F43)))
+                            else Brush.horizontalGradient(listOf(Color(0xFF015FFC), Color(0xFF8B22FC), Color(0xFFC9B5F5)))
+                        )
+                )
+            }
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Manual Test Trigger Button
+            // Manual test trigger button (soft pink, red text + warning icon)
             Button(
                 onClick = onTestTrigger,
                 enabled = isPaired && isOn,
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = Color(0xFF280B0B),
-                    contentColor = NeonRedBright,
-                    disabledContainerColor = Color(0xFF181822),
+                    containerColor = Color(0xFFFDE8EE),
+                    contentColor = Color(0xFFDC2626),
+                    disabledContainerColor = Color(0xFFECEEF6),
                     disabledContentColor = TextMuted
                 ),
                 border = androidx.compose.foundation.BorderStroke(
                     1.dp,
-                    if (isPaired) NeonRed.copy(alpha = 0.6f) else Color.Transparent
+                    if (isPaired) Color(0xFFF2A9B8) else Color.Transparent
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(44.dp)
+                    .height(50.dp)
                     .testTag(testTag)
             ) {
                 Icon(
                     imageVector = Icons.Default.ReportProblem,
                     contentDescription = null,
-                    tint = if (isPaired) NeonRedBright else TextMuted,
-                    modifier = Modifier.size(18.dp)
+                    tint = if (isPaired) Color(0xFFDC2626) else TextMuted,
+                    modifier = Modifier.size(20.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = testButtonLabel,
-                    fontSize = 12.sp,
+                    fontSize = 15.sp,
                     fontWeight = FontWeight.Bold
                 )
             }
