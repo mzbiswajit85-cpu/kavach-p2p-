@@ -164,6 +164,8 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         AppState.visible = true
+        // the app is on screen now: the incoming-call pop-up is not needed any more
+        try { (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(4713) } catch (_: Exception) {}
         AppNotifier.clear(this)
         val e = EngineHolder.peek()
         if (e != null && e.connectionStatus.value != P2pConnectionStatus.UNPAIRED_LOCKED) {
@@ -263,7 +265,7 @@ fun KavachApp(
     // Then we cut the PAIRING completely and go back to the login screen.
     LaunchedEffect(Unit) {
         p2pEngine.sensorsManager.detectionEvents.collect {
-            if (isLoggedIn &&
+            if (isLoggedIn && p2pEngine.forceLoginOnDisconnect.value &&
                 p2pEngine.connectionStatus.value == P2pConnectionStatus.PAIRED_UNLOCKED
             ) {
                 delay(1200)   // give the warning message time to reach the other phone
@@ -276,11 +278,8 @@ fun KavachApp(
     // THE OTHER PHONE reported a detection -> we also cut the pairing and go to login.
     LaunchedEffect(Unit) {
         p2pEngine.latestAlert.collect { msg ->
-            if (msg.startsWith("Peer Alert:") && isLoggedIn) {
-                delay(1200)
-                p2pEngine.disconnectSession()
-                isLoggedIn = false
-            }
+            // (the other phone's DISCONNECT message follows its alarm and cuts us if its switch is ON)
+            if (msg.startsWith("Peer Alert:")) { /* alarm/tone already played by the engine */ }
         }
     }
 
