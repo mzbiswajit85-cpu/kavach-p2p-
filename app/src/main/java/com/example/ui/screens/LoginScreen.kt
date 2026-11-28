@@ -1,4 +1,3 @@
-
 package com.example.ui.screens
 
 import androidx.compose.material.icons.filled.Visibility
@@ -68,16 +67,13 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-
 import com.example.model.AppStrings
 import com.example.model.UiText
 import com.example.model.DeviceLockResult
 import com.example.model.DeviceManager
 import com.example.model.IndianLanguage
-
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.BlackBackground
 import com.example.ui.theme.DarkSurfaceBorder
@@ -97,29 +93,15 @@ fun LoginScreen(
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var errorMessage by remember { mutableStateOf<String?>(null) }
-
-    // Only the phone's own keyboard may be used
+    // only the phone's own keyboard may be used to type the username / password
     val kbOk = com.example.service.rememberSystemKeyboardOk()
+    var blockedInfo by remember { mutableStateOf<DeviceLockResult.Blocked?>(null) }
+    // pop-up: "Wrong password" / "Wrong username" (title, message)
+    var wrongPopup by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var showLanguageMenu by remember { mutableStateOf(false) }
 
-    var blockedInfo by remember {
-        mutableStateOf<DeviceLockResult.Blocked?>(null)
-    }
-
-    var wrongPopup by remember {
-        mutableStateOf<Pair<String, String>?>(null)
-    }
-
-    var showLanguageMenu by remember {
-        mutableStateOf(false)
-    }
-
-    val detectedImei = remember {
-        deviceManager.getDeviceImei()
-    }
-
-    val (boundUser, _) = remember {
-        deviceManager.getBoundAccountInfo()
-    }
+    val detectedImei = remember { deviceManager.getDeviceImei() }
+    val (boundUser, _) = remember { deviceManager.getBoundAccountInfo() }
 
     val redInputColors = OutlinedTextFieldDefaults.colors(
         focusedTextColor = com.example.ui.components.KNavy,
@@ -137,42 +119,27 @@ fun LoginScreen(
 
     fun attemptPair() {
         if (!kbOk) return
-
         if (username.isBlank() || password.isBlank()) {
             errorMessage = UiText.get(currentLanguage, "login_required")
             return
         }
 
-        when (
-            val result = deviceManager.checkAccountAccess(
-                username,
-                password
-            )
-        ) {
+        // Check 15-day single account rule on device IMEI
+        when (val result = deviceManager.checkAccountAccess(username, password)) {
             is DeviceLockResult.Blocked -> {
+                // This phone already paired with another username / password: say which one is wrong.
                 val (kTitle, kMsg) = when {
-                    result.usernameOk && !result.passwordOk ->
-                        "wrong_password" to "wrong_password_msg"
-
-                    !result.usernameOk && result.passwordOk ->
-                        "wrong_username" to "wrong_username_msg"
-
-                    else ->
-                        "wrong_both" to "wrong_both_msg"
+                    result.usernameOk && !result.passwordOk -> "wrong_password" to "wrong_password_msg"
+                    !result.usernameOk && result.passwordOk -> "wrong_username" to "wrong_username_msg"
+                    else -> "wrong_both" to "wrong_both_msg"
                 }
-
                 val title = UiText.get(currentLanguage, kTitle)
                 val msg = UiText.get(currentLanguage, kMsg)
-
                 errorMessage = title
                 wrongPopup = title to msg
             }
-
             is DeviceLockResult.Allowed -> {
-                onLoginSuccess(
-                    username.trim(),
-                    password.trim()
-                )
+                onLoginSuccess(username.trim(), password.trim())
             }
         }
     }
@@ -182,28 +149,18 @@ fun LoginScreen(
             .fillMaxSize()
             .testTag("login_screen_container")
     ) {
-
-        // Background
-        com.example.ui.components.KavachAmbientBackground(
-            showBottomWave = false
-        )
-
-        val globeId =
-            com.example.ui.components.rememberDrawableId(
-                "user_pairing_bottom_wave"
-            )
-
-        if (globeId != 0) {
+        // Login background picture (already contains the shield logo, "Kavach P2P" and tagline)
+        val loginBgId = com.example.ui.components.rememberDrawableId("user_login_background")
+        if (loginBgId != 0) {
             androidx.compose.foundation.Image(
-                painter = androidx.compose.ui.res.painterResource(
-                    id = globeId
-                ),
+                painter = androidx.compose.ui.res.painterResource(id = loginBgId),
                 contentDescription = null,
-                contentScale = androidx.compose.ui.layout.ContentScale.FillWidth,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                alignment = Alignment.TopCenter,
+                modifier = Modifier.fillMaxSize()
             )
+        } else {
+            com.example.ui.components.KavachAmbientBackground(showBottomWave = false)
         }
 
         Column(
@@ -212,41 +169,28 @@ fun LoginScreen(
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
-                .padding(
-                    horizontal = 20.dp,
-                    vertical = 8.dp
-                ),
+                .padding(horizontal = 20.dp, vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-
-            // Language Selector
+            // Language pill (top right)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box {
-
                     Surface(
                         shape = RoundedCornerShape(50),
                         color = Color.White,
-                        border = androidx.compose.foundation.BorderStroke(
-                            1.dp,
-                            com.example.ui.components.KBorder
-                        ),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, com.example.ui.components.KBorder),
                         shadowElevation = 3.dp,
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
-                            .clickable {
-                                showLanguageMenu = true
-                            }
+                            .clickable { showLanguageMenu = true }
                             .testTag("language_selector_btn")
                     ) {
                         Row(
-                            modifier = Modifier.padding(
-                                horizontal = 14.dp,
-                                vertical = 8.dp
-                            ),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
@@ -255,18 +199,14 @@ fun LoginScreen(
                                 tint = com.example.ui.components.KBrandBlue,
                                 modifier = Modifier.size(18.dp)
                             )
-
                             Spacer(modifier = Modifier.width(6.dp))
-
                             Text(
                                 text = currentLanguage.nativeName,
                                 fontSize = 13.sp,
                                 color = com.example.ui.components.KNavy,
                                 fontWeight = FontWeight.SemiBold
                             )
-
                             Spacer(modifier = Modifier.width(4.dp))
-
                             Icon(
                                 imageVector = Icons.Default.KeyboardArrowDown,
                                 contentDescription = null,
@@ -278,46 +218,22 @@ fun LoginScreen(
 
                     DropdownMenu(
                         expanded = showLanguageMenu,
-                        onDismissRequest = {
-                            showLanguageMenu = false
-                        },
+                        onDismissRequest = { showLanguageMenu = false },
                         modifier = Modifier
                             .background(DarkSurfaceElevated)
-                            .border(
-                                1.dp,
-                                DarkSurfaceBorder,
-                                RoundedCornerShape(8.dp)
-                            )
+                            .border(1.dp, DarkSurfaceBorder, RoundedCornerShape(8.dp))
                     ) {
                         IndianLanguage.entries.forEach { lang ->
                             DropdownMenuItem(
                                 text = {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
                                         Text(
                                             text = lang.nativeName,
-                                            color = if (
-                                                lang == currentLanguage
-                                            ) {
-                                                com.example.ui.components.KBrandBlue
-                                            } else {
-                                                TextPrimary
-                                            },
-                                            fontWeight = if (
-                                                lang == currentLanguage
-                                            ) {
-                                                FontWeight.Bold
-                                            } else {
-                                                FontWeight.Normal
-                                            },
+                                            color = if (lang == currentLanguage) EmeraldGreen else TextPrimary,
+                                            fontWeight = if (lang == currentLanguage) FontWeight.Bold else FontWeight.Normal,
                                             fontSize = 14.sp
                                         )
-
-                                        Spacer(
-                                            modifier = Modifier.width(8.dp)
-                                        )
-
+                                        Spacer(modifier = Modifier.width(8.dp))
                                         Text(
                                             text = "(${lang.displayName})",
                                             color = TextMuted,
@@ -335,136 +251,88 @@ fun LoginScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(4.dp))
+            if (loginBgId != 0) {
+                // leave the space where the picture shows the logo + title + tagline
+                val screenH = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp
+                Spacer(modifier = Modifier.height((screenH * 0.375f - 78f).coerceAtLeast(120f).dp))
+            } else {
+                Spacer(modifier = Modifier.height(4.dp))
 
-            // Shield + Padlock
-            com.example.ui.components.KavachOrb(
-                drawableName = "user_hero_shield",
-                fallbackIcon = Icons.Default.Security,
-                size = 170.dp,
-                modifier = Modifier
-                    .width(210.dp)
-                    .height(174.dp)
-            )
+                // Glowing shield + padlock emblem
+                com.example.ui.components.KavachOrb(
+                    drawableName = "user_hero_shield",
+                    fallbackIcon = Icons.Default.Security,
+                    size = 170.dp,
+                    modifier = Modifier.width(210.dp).height(174.dp)
+                )
 
-            Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(6.dp))
 
-            // App Title
-            val appTitle = AppStrings.get(
-                currentLanguage,
-                "app_title"
-            )
-
-            val cut = appTitle.trim().lastIndexOf(' ')
-
-            Text(
-                text = androidx.compose.ui.text.buildAnnotatedString {
-                    if (cut > 0) {
-                        withStyle(
-                            androidx.compose.ui.text.SpanStyle(
-                                color = com.example.ui.components.KNavy
-                            )
-                        ) {
-                            append(
-                                appTitle.trim().substring(0, cut + 1)
-                            )
+                // "Kavach P2P": last word in violet
+                val appTitle = AppStrings.get(currentLanguage, "app_title")
+                val cut = appTitle.trim().lastIndexOf(' ')
+                Text(
+                    text = androidx.compose.ui.text.buildAnnotatedString {
+                        if (cut > 0) {
+                            androidx.compose.ui.text.withStyle(androidx.compose.ui.text.SpanStyle(color = com.example.ui.components.KNavy)) {
+                                append(appTitle.trim().substring(0, cut + 1))
+                            }
+                            androidx.compose.ui.text.withStyle(androidx.compose.ui.text.SpanStyle(color = com.example.ui.components.KBrandViolet)) {
+                                append(appTitle.trim().substring(cut + 1))
+                            }
+                        } else {
+                            androidx.compose.ui.text.withStyle(androidx.compose.ui.text.SpanStyle(color = com.example.ui.components.KNavy)) {
+                                append(appTitle)
+                            }
                         }
+                    },
+                    fontSize = 36.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    textAlign = TextAlign.Center
+                )
 
-                        withStyle(
-                            androidx.compose.ui.text.SpanStyle(
-                                color = com.example.ui.components.KBrandViolet
-                            )
-                        ) {
-                            append(
-                                appTitle.trim().substring(cut + 1)
-                            )
-                        }
-                    } else {
-                        withStyle(
-                            androidx.compose.ui.text.SpanStyle(
-                                color = com.example.ui.components.KNavy
-                            )
-                        ) {
-                            append(appTitle)
-                        }
-                    }
-                },
-                fontSize = 36.sp,
-                fontWeight = FontWeight.ExtraBold,
-                textAlign = TextAlign.Center
-            )
+                Text(
+                    text = AppStrings.get(currentLanguage, "tagline"),
+                    fontSize = 15.sp,
+                    color = com.example.ui.components.KSlate,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
 
-            Text(
-                text = AppStrings.get(currentLanguage, "tagline"),
-                fontSize = 15.sp,
-                color = com.example.ui.components.KSlate,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(top = 4.dp)
-            )
+                Spacer(modifier = Modifier.height(10.dp))
+                Box(
+                    modifier = Modifier
+                        .width(110.dp)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(Brush.horizontalGradient(listOf(Color(0xFF28B5F5), com.example.ui.components.KBrandViolet)))
+                )
 
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Box(
-                modifier = Modifier
-                    .width(110.dp)
-                    .height(4.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(
-                        Brush.horizontalGradient(
-                            listOf(
-                                Color(0xFF28B5F5),
-                                com.example.ui.components.KBrandViolet
-                            )
-                        )
-                    )
-            )
+            }
 
             Spacer(modifier = Modifier.height(22.dp))
 
-            // Authentication Card
+            // Authentication & Pairing card
             Surface(
                 shape = RoundedCornerShape(24.dp),
                 color = Color.White,
-                border = androidx.compose.foundation.BorderStroke(
-                    1.dp,
-                    com.example.ui.components.KBorder
-                ),
+                border = androidx.compose.foundation.BorderStroke(1.dp, com.example.ui.components.KBorder),
                 shadowElevation = 8.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-
+                Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(
-                                Brush.horizontalGradient(
-                                    listOf(
-                                        Color(0xFFEAF2FF),
-                                        Color(0xFFF3EBFF)
-                                    )
-                                )
-                            )
-                            .padding(
-                                horizontal = 18.dp,
-                                vertical = 14.dp
-                            ),
+                            .background(Brush.horizontalGradient(listOf(Color(0xFFEAF2FF), Color(0xFFF3EBFF))))
+                            .padding(horizontal = 18.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(
                             modifier = Modifier
                                 .size(32.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(
-                                    Brush.linearGradient(
-                                        listOf(
-                                            com.example.ui.components.KBrandBlue,
-                                            com.example.ui.components.KBrandViolet
-                                        )
-                                    )
-                                ),
+                                .background(Brush.linearGradient(listOf(com.example.ui.components.KBrandBlue, com.example.ui.components.KBrandViolet))),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -474,14 +342,9 @@ fun LoginScreen(
                                 modifier = Modifier.size(18.dp)
                             )
                         }
-
                         Spacer(modifier = Modifier.width(12.dp))
-
                         Text(
-                            text = AppStrings.get(
-                                currentLanguage,
-                                "login_title"
-                            ),
+                            text = AppStrings.get(currentLanguage, "login_title"),
                             color = com.example.ui.components.KNavy,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
@@ -489,17 +352,9 @@ fun LoginScreen(
                         )
                     }
 
-                    Column(
-                        modifier = Modifier.padding(18.dp)
-                    ) {
+                    Column(modifier = Modifier.padding(18.dp)) {
+                        if (!kbOk) com.example.service.KeyboardBlockedNotice(currentLanguage)
 
-                        if (!kbOk) {
-                            com.example.service.KeyboardBlockedNotice(
-                                currentLanguage
-                            )
-                        }
-
-                        // Username
                         OutlinedTextField(
                             enabled = kbOk,
                             value = username,
@@ -507,22 +362,8 @@ fun LoginScreen(
                                 username = it
                                 errorMessage = null
                             },
-                            label = {
-                                Text(
-                                    AppStrings.get(
-                                        currentLanguage,
-                                        "username_label"
-                                    )
-                                )
-                            },
-                            placeholder = {
-                                Text(
-                                    AppStrings.get(
-                                        currentLanguage,
-                                        "username_hint"
-                                    )
-                                )
-                            },
+                            label = { Text(AppStrings.get(currentLanguage, "username_label")) },
+                            placeholder = { Text(AppStrings.get(currentLanguage, "username_hint")) },
                             leadingIcon = {
                                 Icon(
                                     imageVector = Icons.Default.Person,
@@ -533,9 +374,7 @@ fun LoginScreen(
                             singleLine = true,
                             colors = redInputColors,
                             shape = RoundedCornerShape(16.dp),
-                            keyboardOptions = KeyboardOptions(
-                                imeAction = ImeAction.Next
-                            ),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("username_input")
@@ -543,11 +382,7 @@ fun LoginScreen(
 
                         Spacer(modifier = Modifier.height(14.dp))
 
-                        // Password
-                        var passwordVisible by remember {
-                            mutableStateOf(false)
-                        }
-
+                        var passwordVisible by remember { mutableStateOf(false) }
                         OutlinedTextField(
                             enabled = kbOk,
                             value = password,
@@ -555,22 +390,8 @@ fun LoginScreen(
                                 password = it
                                 errorMessage = null
                             },
-                            label = {
-                                Text(
-                                    AppStrings.get(
-                                        currentLanguage,
-                                        "password_label"
-                                    )
-                                )
-                            },
-                            placeholder = {
-                                Text(
-                                    AppStrings.get(
-                                        currentLanguage,
-                                        "password_hint"
-                                    )
-                                )
-                            },
+                            label = { Text(AppStrings.get(currentLanguage, "password_label")) },
+                            placeholder = { Text(AppStrings.get(currentLanguage, "password_hint")) },
                             leadingIcon = {
                                 Icon(
                                     imageVector = Icons.Default.VpnKey,
@@ -579,39 +400,23 @@ fun LoginScreen(
                                 )
                             },
                             trailingIcon = {
-                                IconButton(
-                                    onClick = {
-                                        passwordVisible = !passwordVisible
-                                    }
-                                ) {
+                                IconButton(onClick = { passwordVisible = !passwordVisible }) {
                                     Icon(
-                                        imageVector = if (passwordVisible) {
-                                            Icons.Default.Visibility
-                                        } else {
-                                            Icons.Default.VisibilityOff
-                                        },
+                                        imageVector = if (passwordVisible) Icons.Default.Visibility else Icons.Default.VisibilityOff,
                                         contentDescription = "Show or hide password",
                                         tint = com.example.ui.components.KSlate
                                     )
                                 }
                             },
                             singleLine = true,
-                            visualTransformation = if (passwordVisible) {
-                                androidx.compose.ui.text.input.VisualTransformation.None
-                            } else {
-                                PasswordVisualTransformation()
-                            },
+                            visualTransformation = if (passwordVisible) androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation(),
                             colors = redInputColors,
                             shape = RoundedCornerShape(16.dp),
                             keyboardOptions = KeyboardOptions(
                                 keyboardType = KeyboardType.Password,
                                 imeAction = ImeAction.Done
                             ),
-                            keyboardActions = KeyboardActions(
-                                onDone = {
-                                    attemptPair()
-                                }
-                            ),
+                            keyboardActions = KeyboardActions(onDone = { attemptPair() }),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("password_input")
@@ -633,16 +438,11 @@ fun LoginScreen(
 
                         Spacer(modifier = Modifier.height(18.dp))
 
-                        // Pair Button
+                        // Primary pairing button (blue -> violet)
                         com.example.ui.components.KavachGradientPill(
-                            text = AppStrings.get(
-                                currentLanguage,
-                                "pair_btn"
-                            ),
+                            text = AppStrings.get(currentLanguage, "pair_btn"),
                             icon = Icons.Default.Lock,
-                            onClick = {
-                                attemptPair()
-                            },
+                            onClick = { attemptPair() },
                             enabled = kbOk,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -655,62 +455,43 @@ fun LoginScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // Hardware IMEI & Lock Status
+            // Hardware IMEI & Lock status card
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
                 color = Color.White,
-                border = androidx.compose.foundation.BorderStroke(
-                    1.dp,
-                    com.example.ui.components.KBorder
-                ),
+                border = androidx.compose.foundation.BorderStroke(1.dp, com.example.ui.components.KBorder),
                 shadowElevation = 2.dp
             ) {
-                Column(
-                    modifier = Modifier.padding(14.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
                             imageVector = Icons.Default.Info,
                             contentDescription = "IMEI",
                             tint = com.example.ui.components.KBrandBlue,
                             modifier = Modifier.size(16.dp)
                         )
-
                         Spacer(modifier = Modifier.width(6.dp))
-
                         Text(
-                            text = AppStrings.get(
-                                currentLanguage,
-                                "imei_detected"
-                            ),
+                            text = AppStrings.get(currentLanguage, "imei_detected"),
                             color = com.example.ui.components.KBrandBlue,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold
                         )
                     }
-
                     Text(
                         text = "••••${detectedImei.takeLast(4)}",
                         color = TextPrimary,
                         fontSize = 14.sp,
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Medium,
-                        modifier = Modifier.padding(
-                            top = 2.dp,
-                            start = 22.dp
-                        )
+                        modifier = Modifier.padding(top = 2.dp, start = 22.dp)
                     )
 
                     Spacer(modifier = Modifier.height(6.dp))
-
                     Text(
                         text = if (boundUser != null) {
-                            "${UiText.get(currentLanguage, "bound_to")}: $boundUser • ${
-                                UiText.get(currentLanguage, "policy_enforced")
-                            }"
+                            "${UiText.get(currentLanguage, "bound_to")}: $boundUser • ${UiText.get(currentLanguage, "policy_enforced")}"
                         } else {
                             AppStrings.get(currentLanguage, "lock_warning")
                         },
@@ -723,15 +504,12 @@ fun LoginScreen(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Core Rule Notice
+            // Core Rule Notice Box
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
                 color = Color.White,
-                border = androidx.compose.foundation.BorderStroke(
-                    1.dp,
-                    com.example.ui.components.KBorder
-                )
+                border = androidx.compose.foundation.BorderStroke(1.dp, com.example.ui.components.KBorder)
             ) {
                 Row(
                     modifier = Modifier.padding(12.dp),
@@ -743,14 +521,9 @@ fun LoginScreen(
                         tint = com.example.ui.components.KBrandViolet,
                         modifier = Modifier.size(20.dp)
                     )
-
                     Spacer(modifier = Modifier.width(10.dp))
-
                     Text(
-                        text = AppStrings.get(
-                            currentLanguage,
-                            "locked_banner"
-                        ),
+                        text = AppStrings.get(currentLanguage, "locked_banner"),
                         color = TextSecondary,
                         fontSize = 11.sp,
                         lineHeight = 16.sp
@@ -764,35 +537,15 @@ fun LoginScreen(
         // 15-Day Blocked Alert Dialog
         wrongPopup?.let { (t, m) ->
             AlertDialog(
-                onDismissRequest = {
-                    wrongPopup = null
-                },
-                title = {
-                    Text(
-                        text = t,
-                        color = NeonRed,
-                        fontWeight = FontWeight.Bold
-                    )
-                },
-                text = {
-                    Text(
-                        text = m,
-                        fontSize = 14.sp,
-                        lineHeight = 20.sp
-                    )
-                },
+                onDismissRequest = { wrongPopup = null },
+                title = { Text(text = t, color = NeonRed, fontWeight = FontWeight.Bold) },
+                text = { Text(text = m, fontSize = 14.sp, lineHeight = 20.sp) },
                 confirmButton = {
                     Button(
-                        onClick = {
-                            wrongPopup = null
-                        },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = NeonRed
-                        )
+                        onClick = { wrongPopup = null },
+                        colors = ButtonDefaults.buttonColors(containerColor = NeonRed)
                     ) {
-                        Text(
-                            UiText.get(currentLanguage, "ok")
-                        )
+                        Text(UiText.get(currentLanguage, "ok"))
                     }
                 }
             )
@@ -800,11 +553,8 @@ fun LoginScreen(
 
         if (blockedInfo != null) {
             val blocked = blockedInfo!!
-
             AlertDialog(
-                onDismissRequest = {
-                    blockedInfo = null
-                },
+                onDismissRequest = { blockedInfo = null },
                 containerColor = Color(0xFFFFFFFF),
                 titleContentColor = NeonRedBright,
                 textContentColor = TextPrimary,
@@ -818,10 +568,7 @@ fun LoginScreen(
                 },
                 title = {
                     Text(
-                        text = AppStrings.get(
-                            currentLanguage,
-                            "lock_active_title"
-                        ),
+                        text = AppStrings.get(currentLanguage, "lock_active_title"),
                         fontWeight = FontWeight.Bold,
                         fontSize = 16.sp
                     )
@@ -830,28 +577,20 @@ fun LoginScreen(
                     Column {
                         Text(
                             text = String.format(
-                                AppStrings.get(
-                                    currentLanguage,
-                                    "lock_active_msg"
-                                ),
+                                AppStrings.get(currentLanguage, "lock_active_msg"),
                                 blocked.boundUsername,
                                 blocked.daysRemaining
                             ),
                             fontSize = 13.sp,
                             lineHeight = 18.sp
                         )
-
                         Spacer(modifier = Modifier.height(10.dp))
-
                         Text(
-                            text = "${UiText.get(currentLanguage, "dev_id")}: ••••${
-                                detectedImei.takeLast(4)
-                            }",
+                            text = "${UiText.get(currentLanguage, "dev_id")}: ••••${detectedImei.takeLast(4)}",
                             fontSize = 11.sp,
                             color = TextMuted,
                             fontFamily = FontFamily.Monospace
                         )
-
                         Text(
                             text = "${UiText.get(currentLanguage, "lock_expiry")}: ${blocked.expiryDateStr}",
                             fontSize = 11.sp,
@@ -862,16 +601,10 @@ fun LoginScreen(
                 },
                 confirmButton = {
                     Button(
-                        onClick = {
-                            blockedInfo = null
-                        },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = NeonRed
-                        )
+                        onClick = { blockedInfo = null },
+                        colors = ButtonDefaults.buttonColors(containerColor = NeonRed)
                     ) {
-                        Text(
-                            UiText.get(currentLanguage, "ok")
-                        )
+                        Text(UiText.get(currentLanguage, "ok"))
                     }
                 },
                 dismissButton = {
@@ -883,10 +616,7 @@ fun LoginScreen(
                         }
                     ) {
                         Text(
-                            text = AppStrings.get(
-                                currentLanguage,
-                                "test_override"
-                            ),
+                            text = AppStrings.get(currentLanguage, "test_override"),
                             color = TextSecondary,
                             fontSize = 12.sp
                         )
