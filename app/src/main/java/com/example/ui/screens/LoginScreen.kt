@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
 import com.example.ui.theme.EmeraldGreen
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.withStyle
 import androidx.compose.material.icons.filled.Visibility
@@ -152,26 +154,39 @@ fun LoginScreen(
             .fillMaxSize()
             .testTag("login_screen_container")
     ) {
-        // Login background picture (already contains the shield logo, "Kavach P2P" and tagline)
+        // The background picture lives INSIDE the scrolling area, so it is part of the page:
+        // nothing "floats" above it any more. When everything fits, the page does not scroll at all.
         val loginBgId = com.example.ui.components.rememberDrawableId("user_login_background")
+        androidx.compose.foundation.layout.BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val pageHeight = maxHeight
+        val pageScroll = rememberScrollState()
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(pageScroll, enabled = pageScroll.maxValue > 0)
+        ) {
+        Box(modifier = Modifier.fillMaxWidth().heightIn(min = pageHeight)) {
         if (loginBgId != 0) {
             androidx.compose.foundation.Image(
                 painter = androidx.compose.ui.res.painterResource(id = loginBgId),
                 contentDescription = null,
                 contentScale = androidx.compose.ui.layout.ContentScale.Crop,
                 alignment = Alignment.TopCenter,
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier.matchParentSize()
             )
         } else {
-            com.example.ui.components.KavachAmbientBackground(showBottomWave = false)
+            com.example.ui.components.KavachAmbientBackground(
+                modifier = Modifier.matchParentSize(),
+                showBottomWave = false
+            )
         }
 
         Column(
             modifier = Modifier
-                .fillMaxSize()
+                .fillMaxWidth()
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .verticalScroll(rememberScrollState())
+                .imePadding()
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -505,37 +520,11 @@ fun LoginScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // Core Rule Notice Box
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                color = Color.White,
-                border = androidx.compose.foundation.BorderStroke(1.dp, com.example.ui.components.KBorder)
-            ) {
-                Row(
-                    modifier = Modifier.padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Lock,
-                        contentDescription = "Core Rule",
-                        tint = com.example.ui.components.KBrandViolet,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Text(
-                        text = AppStrings.get(currentLanguage, "locked_banner"),
-                        color = TextSecondary,
-                        fontSize = 11.sp,
-                        lineHeight = 16.sp
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(90.dp))
+            Spacer(modifier = Modifier.height(24.dp))
         }
+        }   // end of picture+content box
+        }   // end of scrolling box (picture + content move together)
+        }   // end of BoxWithConstraints
 
         // 15-Day Blocked Alert Dialog
         wrongPopup?.let { (t, m) ->
