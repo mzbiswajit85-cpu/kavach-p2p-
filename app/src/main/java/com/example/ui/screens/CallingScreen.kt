@@ -1168,6 +1168,8 @@ private fun ActiveVideoCallView(
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
                 val bn = currentLanguage == IndianLanguage.BENGALI
+                val cfg = androidx.compose.ui.platform.LocalConfiguration.current
+                val compact = cfg.screenWidthDp < 390 || cfg.screenHeightDp < 720
                 val btnBlue = Color(0xE61E40D8)
                 val glass = Color(0xB818223D)
                 val glassLine = Color(0x55FFFFFF)
@@ -1268,10 +1270,12 @@ private fun ActiveVideoCallView(
                     ) {
                         Row(
                             modifier = Modifier.weight(1f),
-                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
                             verticalAlignment = Alignment.Top
                         ) {
                             GlassAction(
+                                modifier = Modifier.weight(1f),
+                                compact = compact,
                                 icon = if (isVideoEnabled) Icons.Default.Videocam else Icons.Default.VideocamOff,
                                 label = if (bn) "ক্যামেরা চালু/বন্ধ" else "Camera On/Off",
                                 tag = "video_toggle_side_btn",
@@ -1280,12 +1284,16 @@ private fun ActiveVideoCallView(
                             ) { onToggleVideo(); interactionTick++ }
 
                             GlassAction(
+                                modifier = Modifier.weight(1f),
+                                compact = compact,
                                 icon = Icons.Default.Cameraswitch,
                                 label = if (bn) "ক্যামেরা পাল্টান" else "Switch Camera",
                                 tag = "switch_camera_side_btn"
                             ) { onSwitchCamera(); interactionTick++ }
 
                             GlassAction(
+                                modifier = Modifier.weight(1f),
+                                compact = compact,
                                 icon = if (isSpeakerMuted) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
                                 label = if (bn) "স্পিকার চালু/বন্ধ" else "Speaker On/Off",
                                 tag = "speaker_mute_side_btn",
@@ -1294,6 +1302,8 @@ private fun ActiveVideoCallView(
                             ) { onToggleSpeakerMute(); interactionTick++ }
 
                             GlassAction(
+                                modifier = Modifier.weight(1f),
+                                compact = compact,
                                 icon = if (isMicMuted) Icons.Default.MicOff else Icons.Default.Mic,
                                 label = if (isMicMuted) AppStrings.get(currentLanguage, "mic_unmute") else AppStrings.get(currentLanguage, "mic_mute"),
                                 tag = "mic_side_btn",
@@ -1313,7 +1323,7 @@ private fun ActiveVideoCallView(
 
                         // "More" panel: Screen Share + Voice Changer
                         Column(
-                            modifier = Modifier.width(112.dp),
+                            modifier = Modifier.width(if (compact) 92.dp else 112.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Box(
@@ -1359,6 +1369,8 @@ private fun ActiveVideoCallView(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { voiceMenuOpen = true; interactionTick++ }
                                     .padding(vertical = 2.dp, horizontal = 0.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -1371,7 +1383,8 @@ private fun ActiveVideoCallView(
                                     onSetMyVoice = onSetMyVoice,
                                     onSetTheirVoice = onSetTheirVoice,
                                     idleColor = Color.Transparent,
-                                    size = 32.dp
+                                    size = 32.dp,
+                                    iconTint = Color.White
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
@@ -1390,7 +1403,7 @@ private fun ActiveVideoCallView(
                     Box(contentAlignment = Alignment.Center) {
                         Box(
                             modifier = Modifier
-                                .size(112.dp)
+                                .size(if (compact) 92.dp else 112.dp)
                                 .clip(CircleShape)
                                 .background(Brush.radialGradient(listOf(Color(0x66FF2D2D), Color.Transparent)))
                         )
@@ -1400,7 +1413,7 @@ private fun ActiveVideoCallView(
                             containerColor = Color(0xFFEF1F1F),
                             iconTint = Color.White,
                             tag = "end_video_call_btn",
-                            size = 80.dp
+                            size = if (compact) 68.dp else 80.dp
                         ) { onEndCall() }
                     }
                     Text(
@@ -1429,7 +1442,8 @@ private fun VoiceChangerButton(
     onSetMyVoice: (VoiceMode) -> Unit,
     onSetTheirVoice: (VoiceMode) -> Unit,
     idleColor: Color,
-    size: androidx.compose.ui.unit.Dp
+    size: androidx.compose.ui.unit.Dp,
+    iconTint: Color = TextPrimary
 ) {
     val active = myVoice != VoiceMode.NORMAL || theirVoice != VoiceMode.NORMAL
     Box {
@@ -1445,7 +1459,7 @@ private fun VoiceChangerButton(
             Icon(
                 imageVector = Icons.Default.VoiceChat,
                 contentDescription = VoiceText.description(lang),
-                tint = if (active) Color.White else TextPrimary,
+                tint = if (active) Color.White else iconTint,
                 modifier = Modifier.size(if (size > 50.dp) 28.dp else 24.dp)
             )
         }
@@ -1478,6 +1492,8 @@ private fun VoiceChangerButton(
 
 @Composable
 private fun GlassAction(
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
     icon: ImageVector,
     label: String,
     tag: String,
@@ -1487,7 +1503,7 @@ private fun GlassAction(
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.width(66.dp)
+        modifier = modifier
     ) {
         IconButton(
             onClick = onClick,
@@ -1495,7 +1511,7 @@ private fun GlassAction(
                 containerColor = if (active) activeColor else Color(0xE61E40D8)
             ),
             modifier = Modifier
-                .size(50.dp)
+                .size(if (compact) 42.dp else 50.dp)
                 .border(1.5.dp, Color(0x886D8CFF), CircleShape)
                 .testTag(tag)
         ) {
@@ -1510,9 +1526,9 @@ private fun GlassAction(
         Text(
             text = label,
             color = Color.White,
-            fontSize = 10.sp,
+            fontSize = if (compact) 9.sp else 10.sp,
             maxLines = 2,
-            lineHeight = 12.sp,
+            lineHeight = 11.sp,
             textAlign = TextAlign.Center
         )
     }
