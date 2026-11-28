@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import androidx.compose.material.icons.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -53,6 +55,11 @@ import com.example.model.UiText
 import com.example.model.DeviceManager
 import com.example.model.IndianLanguage
 import com.example.service.P2pEngine
+import com.example.ui.theme.PageBrush
+import com.example.ui.theme.ToneBlue
+import com.example.ui.theme.ToneLavender
+import com.example.ui.theme.ToneCyan
+import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.DarkSurfaceBorder
 import com.example.ui.theme.DarkSurfaceElevated
 import com.example.ui.theme.EmeraldGreen
@@ -77,77 +84,115 @@ fun SettingsScreen(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF07070A))
             .padding(16.dp)
             .testTag("settings_screen_container"),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Indian Regional Languages Header
+        // Language Settings card (header, current pill, list with tick)
         item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Default.Language,
-                    contentDescription = null,
-                    tint = EmeraldGreen,
-                    modifier = Modifier.size(22.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = AppStrings.get(currentLanguage, "language_settings"),
-                    color = Color.White,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-            Text(
-                text = UiText.get(currentLanguage, "lang_desc"),
-                color = TextSecondary,
-                fontSize = 12.sp,
-                modifier = Modifier.padding(top = 2.dp)
-            )
-        }
-
-        // Language Grid / Cards
-        item {
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = DarkSurfaceElevated),
-                border = androidx.compose.foundation.BorderStroke(1.dp, DarkSurfaceBorder)
+            var languageExpanded by remember { mutableStateOf(true) }
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = Color.White,
+                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFDCE6FC)),
+                shadowElevation = 4.dp,
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Column(modifier = Modifier.padding(12.dp)) {
-                    IndianLanguage.entries.forEach { lang ->
-                        val isSelected = lang == currentLanguage
-                        Surface(
-                            onClick = { onLanguageChange(lang) },
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (isSelected) Color(0xFF0A2B1C) else Color.Transparent,
-                            border = if (isSelected) androidx.compose.foundation.BorderStroke(1.dp, EmeraldGreen) else null,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 3.dp)
-                                .testTag("lang_option_${lang.code}")
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { languageExpanded = !languageExpanded },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier.size(48.dp).clip(CircleShape).background(Color(0xFFE7F0FF)),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = "${lang.nativeName} (${lang.displayName})",
-                                    color = if (isSelected) EmeraldGreen else Color.White,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    fontSize = 15.sp
-                                )
+                            Icon(Icons.Default.Language, contentDescription = null, tint = EmeraldGreen)
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = AppStrings.get(currentLanguage, "language_settings"),
+                                color = EmeraldGreen,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = UiText.get(currentLanguage, "lang_desc"),
+                                color = TextSecondary,
+                                fontSize = 12.sp
+                            )
+                        }
+                        Icon(
+                            imageVector = if (languageExpanded) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = EmeraldGreen
+                        )
+                    }
 
-                                if (isSelected) {
-                                    Icon(
-                                        imageVector = Icons.Default.Check,
-                                        contentDescription = "Selected",
-                                        tint = EmeraldGreen,
-                                        modifier = Modifier.size(20.dp)
-                                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = Color(0xFFEEF4FF),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFDCE6FC)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(50))
+                            .clickable { languageExpanded = !languageExpanded }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${currentLanguage.nativeName} (${currentLanguage.displayName})",
+                                color = TextPrimary,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Icon(Icons.Default.KeyboardArrowDown, contentDescription = null, tint = TextPrimary)
+                        }
+                    }
+
+                    if (languageExpanded) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = Color(0xFFF1F4FE),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFDCE6FC)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(6.dp)) {
+                                IndianLanguage.entries.forEach { lang ->
+                                    val isSelected = lang == currentLanguage
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable { onLanguageChange(lang) }
+                                            .padding(horizontal = 14.dp, vertical = 11.dp)
+                                            .testTag("lang_option_${lang.code}"),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "${lang.nativeName} (${lang.displayName})",
+                                            color = TextPrimary,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                            fontSize = 16.sp,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        if (isSelected) {
+                                            Icon(
+                                                imageVector = Icons.Default.Check,
+                                                contentDescription = "Selected",
+                                                tint = EmeraldGreen
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -159,9 +204,10 @@ fun SettingsScreen(
         // Device Security & 15-Day Policy Card
         item {
             Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = DarkSurfaceElevated),
-                border = androidx.compose.foundation.BorderStroke(1.dp, NeonRed.copy(alpha = 0.35f))
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = ToneLavender),
+            elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFDCE6FC))
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -174,7 +220,7 @@ fun SettingsScreen(
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = UiText.get(currentLanguage, "sec_title"),
-                            color = Color.White,
+                            color = TextPrimary,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -191,7 +237,7 @@ fun SettingsScreen(
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = "${UiText.get(currentLanguage, "bound_acc")}: ${boundUser ?: UiText.get(currentLanguage, "none_unassigned")}",
-                        color = Color.White,
+                        color = TextPrimary,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -243,14 +289,15 @@ fun SettingsScreen(
         // Carrier Network & STUN Diagnostics
         item {
             Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = DarkSurfaceElevated),
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = ToneBlue),
+            elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
                 border = androidx.compose.foundation.BorderStroke(1.dp, DarkSurfaceBorder)
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text(
                         text = UiText.get(currentLanguage, "diag_title"),
-                        color = Color.White,
+                        color = TextPrimary,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold
                     )
@@ -278,12 +325,12 @@ fun SettingsScreen(
         item {
             Button(
                 onClick = onLogout,
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E0909)),
-                border = androidx.compose.foundation.BorderStroke(1.dp, NeonRed),
+                shape = RoundedCornerShape(50),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFEECEC), contentColor = Color(0xFFDC2626)),
+                border = androidx.compose.foundation.BorderStroke(1.5.dp, Color(0xFFFBC4C4)),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(50.dp)
+                    .height(54.dp)
                     .testTag("disconnect_session_btn")
             ) {
                 Icon(
@@ -295,9 +342,9 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = AppStrings.get(currentLanguage, "disconnect_link"),
-                    color = NeonRedBright,
+                    color = Color(0xFFDC2626),
                     fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp
+                    fontSize = 17.sp
                 )
             }
         }
