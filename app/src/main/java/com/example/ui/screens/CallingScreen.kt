@@ -1330,7 +1330,9 @@ private fun ActiveVideoCallView(
                                 modifier = Modifier
                                     .size(44.dp)
                                     .clip(CircleShape)
-                                    .background(Brush.linearGradient(listOf(Color(0xFF1E6BFF), Color(0xFF6B2BFF)))),
+                                    .background(Brush.linearGradient(listOf(Color(0xFF1E6BFF), Color(0xFF6B2BFF))))
+                                    .clickable { moreOpen = !moreOpen; interactionTick++ }
+                                    .testTag("video_more_btn"),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(Icons.Default.MoreHoriz, contentDescription = "More", tint = Color.White, modifier = Modifier.size(26.dp))
@@ -1341,6 +1343,8 @@ private fun ActiveVideoCallView(
                                 fontSize = 12.sp,
                                 modifier = Modifier.padding(top = 3.dp, bottom = 4.dp)
                             )
+                            // tap "More" to show / hide Screen Share + Voice Changer
+                            if (moreOpen) {
                             if (!remoteSharing) {
                                 Row(
                                     modifier = Modifier
@@ -1393,6 +1397,7 @@ private fun ActiveVideoCallView(
                                     fontSize = 11.sp,
                                     lineHeight = 13.sp
                                 )
+                            }
                             }
                         }
                     }
