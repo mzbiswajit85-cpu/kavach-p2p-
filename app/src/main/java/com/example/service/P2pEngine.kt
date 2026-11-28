@@ -1586,9 +1586,18 @@ class P2pEngine(private val context: Context) {
         }
 
         val total = size
+        // Keep a private copy of what I send (picked files are content:// links that Android may stop
+        // honouring), so that I can ALSO view / play / install / save my own sent file later.
+        val keepCopy: File? = if (uri.scheme == "content") {
+            val dir = File(appCtx.filesDir, "received").apply { mkdirs() }
+            val safe = fileName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+            File(dir, "${System.currentTimeMillis()}_sent_$safe")
+        } else null
         val sendJob = scope.launch(Dispatchers.IO) {
+            var copyOut: FileOutputStream? = null
             try {
                 val input = appCtx.contentResolver.openInputStream(uri) ?: throw IOException("cannot open file")
+                copyOut = keepCopy?.let { FileOutputStream(it) }
                 _activeTransferStatus.value = "Sending: $fileName"
                 _activeTransferProgress.value = 0f
                 sendControl("FILE_START") {
@@ -1601,6 +1610,7 @@ class P2pEngine(private val context: Context) {
                     while (true) {
                         val read = stream.read(buffer)
                         if (read <= 0) break
+                        copyOut?.write(buffer, 0, read)
                         // back-pressure: don't flood the channel's send buffer
                         while (ch.bufferedAmount() > MAX_BUFFERED_BYTES) {
                             if (_connectionStatus.value != P2pConnectionStatus.PAIRED_UNLOCKED) throw IOException("connection lost")
@@ -1622,6 +1632,11 @@ class P2pEngine(private val context: Context) {
                         }
                     }
                 }
+                try { copyOut?.close() } catch (_: Exception) {}
+                copyOut = null
+                if (keepCopy != null && keepCopy.exists()) {
+                    updateMessage(msgId) { it.copy(mediaUri = Uri.fromFile(keepCopy).toString()) }
+                }
                 sendControl("FILE_END") { put("id", msgId) }
                 // everything is queued; now wait until the other phone confirms it has the whole file
                 updateMessage(msgId) { it.copy(text = "Sending: $fileName (${formatBytes(total)})") }
@@ -1632,6 +1647,7 @@ class P2pEngine(private val context: Context) {
                 audioTonePlayer.playTone(950.0, 150)
                 delay(1200)
             } catch (e: kotlinx.coroutines.CancellationException) {
+                try { copyOut?.close() } catch (_: Exception) {}
                 updateMessage(msgId) { it.copy(text = "Cancelled: $fileName", transferStatus = "CANCELLED") }
                 sendControl("FILE_CANCEL") { put("id", msgId) }
                 _activeTransferStatus.value = null
