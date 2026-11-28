@@ -85,6 +85,8 @@ fun DetectionsScreen(
     val dropOn by p2pEngine.sensorsManager.dropEnabled.collectAsState()
     val angryOn by p2pEngine.sensorsManager.angryEnabled.collectAsState()
     val powerOn by p2pEngine.sensorsManager.powerEnabled.collectAsState()
+    val forceLogin by p2pEngine.forceLoginOnDisconnect.collectAsState()
+    val bn = currentLanguage.code == "bn"
 
     Column(
         modifier = Modifier
@@ -146,6 +148,48 @@ fun DetectionsScreen(
                 .fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            // 0. Small switch (default OFF): disconnect / alarm -> both phones back to login
+            item {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color.White.copy(alpha = 0.85f),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFC9D9FA))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Lock,
+                            contentDescription = null,
+                            tint = EmeraldGreen,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (bn) "ডিসকানেক্ট হলে দুজনেই লগইনে" else "Both back to login on disconnect",
+                                color = TextPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = if (bn) "চালু থাকলে Disconnect বা ডিটেকশনে দুই ফোনই লগইন স্ক্রিনে ফিরবে"
+                                else "When ON, Disconnect or a detection sends both phones to login",
+                                color = TextSecondary,
+                                fontSize = 11.sp
+                            )
+                        }
+                        Switch(
+                            checked = forceLogin,
+                            onCheckedChange = { p2pEngine.setForceLoginOnDisconnect(it) },
+                            modifier = Modifier.testTag("force_login_switch")
+                        )
+                    }
+                }
+            }
+
             // 1. Mobile Drop Detection Card
             item {
                 DetectionCard(
