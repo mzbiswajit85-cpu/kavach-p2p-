@@ -137,12 +137,16 @@ fun MainDashboardScreen(
         }
     }
 
+    // BACK never cuts the pairing or a call any more. On a sub-tab it returns to "Calls";
+    // on "Calls" it only sends the app to the background (the call / pairing keep running).
+    // Pairing is cut ONLY by the Disconnect buttons (Settings tab, notification).
     BackHandler {
         if (selectedTab != 0) {
             selectedTab = 0
         } else {
-            p2pEngine.disconnectSession()
-            onLogout()
+            var c: Context? = context
+            while (c is ContextWrapper && c !is Activity) c = c.baseContext
+            (c as? Activity)?.moveTaskToBack(true)
         }
     }
 
