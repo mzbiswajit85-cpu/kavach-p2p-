@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -81,7 +82,8 @@ fun MessageBanner(
             modifier = modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 8.dp)
-                .background(Color(0xFF1C1C1E), RoundedCornerShape(16.dp))
+                .shadow(6.dp, RoundedCornerShape(16.dp))
+                .background(Color(0xFFFFFFFF), RoundedCornerShape(16.dp))
                 .pointerInput(Unit) {
                     var drag = 0f
                     detectVerticalDragGestures(
@@ -100,14 +102,14 @@ fun MessageBanner(
         ) {
             Text(
                 text = pending.last().sender + if (pending.size > 1) "  (${pending.size})" else "",
-                color = Color(0xFF00E676),
+                color = Color(0xFF5B5BF0),
                 fontWeight = FontWeight.Bold,
                 fontSize = 14.sp
             )
             shown.forEach { m ->
                 Text(
                     text = if (m.isMedia) "📎 " + (m.mediaName ?: m.text) else m.text,
-                    color = Color.White,
+                    color = Color(0xFF151A33),
                     fontSize = 15.sp,
                     maxLines = 4,
                     overflow = TextOverflow.Ellipsis,
@@ -122,7 +124,7 @@ fun MessageBanner(
             ) {
                 Text(
                     text = NotifText.getMore(currentLanguage.code, NotifText.REPLY),
-                    color = Color(0xFF00E676),
+                    color = Color(0xFF5B5BF0),
                     fontWeight = FontWeight.Bold,
                     fontSize = 14.sp
                 )
@@ -168,7 +170,8 @@ fun MissedCallsCard(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 8.dp)
-            .background(Color(0xFF1C1C1E), RoundedCornerShape(16.dp))
+            .shadow(6.dp, RoundedCornerShape(16.dp))
+                .background(Color(0xFFFFFFFF), RoundedCornerShape(16.dp))
             .padding(12.dp)
     ) {
         Row(
@@ -184,7 +187,7 @@ fun MissedCallsCard(
             )
             Text(
                 text = NotifText.getMore(currentLanguage.code, NotifText.CLEAR),
-                color = Color(0xFF00E676),
+                color = Color(0xFF5B5BF0),
                 fontWeight = FontWeight.Bold,
                 fontSize = 13.sp,
                 modifier = Modifier
@@ -195,7 +198,7 @@ fun MissedCallsCard(
         list.takeLast(5).reversed().forEach { c ->
             Text(
                 text = (if (c.video) "🎥  " else "📞  ") + fmt.format(Date(c.time)),
-                color = Color.White,
+                color = Color(0xFF151A33),
                 fontSize = 14.sp,
                 modifier = Modifier.padding(top = 4.dp)
             )
