@@ -448,7 +448,7 @@ fun ChatAndMediaScreen(
                     onOpenImage = { viewerMsg = it },
                     onCancel = { p2pEngine.cancelTransfer(it.id) },
                     onRetry = { p2pEngine.retryTransfer(it.id) },
-                    onDelete = { p2pEngine.deleteMessage(it.id) },
+                    onDelete = { if (it.sender == "me") p2pEngine.deleteMessage(it.id) else p2pEngine.deleteMessageForMe(it.id) },
                     onReact = { m, e -> p2pEngine.reactToMessage(m.id, e) },
                     onReply = { replyingTo = it }
                 )
@@ -774,12 +774,16 @@ fun ChatMessageItem(
                             }
                         )
                     }
-                    if (isMe) {
-                        DropdownMenuItem(
-                            text = { Text(NotifText.getMore(lc, NotifText.DELETE), color = Color(0xFFFF5252)) },
-                            onClick = { menuOpen = false; onDelete(msg) }
-                        )
-                    }
+                    // my own message: delete on both phones; received message: delete only on this phone
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                NotifText.getMore(lc, NotifText.DELETE) + if (isMe) "" else " (only me)",
+                                color = Color(0xFFFF5252)
+                            )
+                        },
+                        onClick = { menuOpen = false; onDelete(msg) }
+                    )
                 }
                 if (msg.replyTo.isNotBlank()) {
                     Text(
@@ -1033,7 +1037,13 @@ fun ChatMessageItem(
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (msg.reaction.isNotBlank()) {
-                            Text(text = msg.reaction, fontSize = 15.sp)
+                            Text(
+                                text = msg.reaction,
+                                fontSize = 18.sp,
+                                modifier = Modifier
+                                    .background(Color.White, RoundedCornerShape(50))
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
                             Spacer(modifier = Modifier.width(8.dp))
                         }
                         Text(
