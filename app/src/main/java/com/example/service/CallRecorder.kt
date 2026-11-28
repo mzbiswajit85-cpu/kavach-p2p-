@@ -97,6 +97,11 @@ class CallRecorder(private val context: Context) {
                     filePath = file.absolutePath
                 )
                 _recordings.value = listOf(item) + _recordings.value
+                // also put a copy where the phone's File Manager / Music app can see it:
+                // Music/Kavach/<name>.m4a   (the original stays in the app's own list)
+                Thread {
+                    try { MediaSaver.save(context, android.net.Uri.fromFile(file).toString(), file.name, "audio/mp4") } catch (_: Exception) {}
+                }.start()
             }
         } catch (_: Exception) {
             _isRecording.value = false
