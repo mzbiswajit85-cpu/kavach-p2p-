@@ -72,9 +72,20 @@ fun KavachAmbientBackground(
     modifier: Modifier = Modifier,
     showBottomWave: Boolean = true
 ) {
+    val fullId = rememberDrawableId("user_full_background")
     val topId = rememberDrawableId("user_pairing_top_corner")
     val waveId = rememberDrawableId("user_main_bottom_wave")
     Box(modifier = modifier.fillMaxSize().background(KIce)) {
+        if (fullId != 0) {
+            // ONE full-screen picture (waves top + globe/waves bottom) behind every tab
+            Image(
+                painter = painterResource(id = fullId),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            return@Box
+        }
         if (topId != 0) {
             Image(
                 painter = painterResource(id = topId),
@@ -233,8 +244,8 @@ fun KavachOrb(
         Image(
             painter = painterResource(id = id),
             contentDescription = null,
-            contentScale = ContentScale.Fit,
-            modifier = modifier.size(size)
+            contentScale = ContentScale.Crop,
+            modifier = modifier.size(size).clip(CircleShape)   // round, no square corners
         )
     } else {
         Box(
