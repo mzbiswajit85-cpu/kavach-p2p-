@@ -1080,7 +1080,7 @@ private fun ActiveVideoCallView(
         val pipWPx = with(density) { 120.dp.toPx() }
         val pipHPx = with(density) { 168.dp.toPx() }
         val marginPx = with(density) { 12.dp.toPx() }
-        val topPx = with(density) { 56.dp.toPx() }
+        val topPx = with(density) { 150.dp.toPx() }
         val defaultPip = Offset(wPx - pipWPx - marginPx, topPx)
         val currentPip = pipPos ?: defaultPip
 
@@ -1165,65 +1165,201 @@ private fun ActiveVideoCallView(
             modifier = Modifier.fillMaxSize()
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
+                val bn = currentLanguage == IndianLanguage.BENGALI
+                val btnBlue = Color(0xE61E40D8)
+                val glass = Color(0xB818223D)
+                val glassLine = Color(0x55FFFFFF)
+
+                // ---- bottom wave picture (optional PNG)
+                val waveVid = com.example.ui.components.rememberDrawableId("user_video_wave_clean")
+                if (waveVid != 0) {
+                    androidx.compose.foundation.Image(
+                        painter = androidx.compose.ui.res.painterResource(id = waveVid),
+                        contentDescription = null,
+                        contentScale = androidx.compose.ui.layout.ContentScale.FillWidth,
+                        modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    )
+                }
+
+                // ---- top header: shield + Kavach P2P + Connected
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp))
+                        .background(Color.White.copy(alpha = 0.82f))
+                        .statusBarsPadding()
+                        .padding(horizontal = 18.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    com.example.ui.components.KavachShieldBadge(sizeDp = 48)
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column {
+                        Text(
+                            text = androidx.compose.ui.text.buildAnnotatedString {
+                                androidx.compose.ui.text.withStyle(androidx.compose.ui.text.SpanStyle(color = com.example.ui.components.KNavy)) { append("Kavach ") }
+                                androidx.compose.ui.text.withStyle(androidx.compose.ui.text.SpanStyle(color = com.example.ui.components.KBrandViolet)) { append("P2P") }
+                            },
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(DkGreen))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (bn) "সংযুক্ত" else "Connected",
+                                color = Color(0xFF0A8F4E),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+
+                // ---- name + timer pill under the header
                 Surface(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .statusBarsPadding()
-                        .padding(top = 12.dp),
+                        .padding(top = 84.dp),
                     shape = RoundedCornerShape(50),
-                    color = Color(0xB818223D),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0x33FFFFFF))
+                    color = glass,
+                    border = androidx.compose.foundation.BorderStroke(1.5.dp, Color(0x886D8CFF))
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(DkGreen)
+                        Icon(
+                            imageVector = Icons.Default.Videocam,
+                            contentDescription = null,
+                            tint = Color(0xFF22E07A),
+                            modifier = Modifier.size(22.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "$peerName • $durationFormatted",
+                            text = "$peerName  •  $durationFormatted",
                             color = Color.White,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold
                         )
                     }
                 }
 
-                val bn = currentLanguage == IndianLanguage.BENGALI
+                // ---- bottom: glass control bar (left) + More panel (right) and End Call
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .navigationBarsPadding()
-                        .padding(horizontal = 14.dp, vertical = 14.dp),
+                        .padding(horizontal = 12.dp, vertical = 14.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    // "More" row: screen share + voice changer
-                    AnimatedVisibility(visible = moreOpen) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(30.dp))
+                            .background(glass)
+                            .border(1.2.dp, Color(0x886D8CFF), RoundedCornerShape(30.dp))
+                            .padding(horizontal = 6.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Row(
-                            modifier = Modifier
-                                .padding(bottom = 10.dp)
-                                .clip(RoundedCornerShape(24.dp))
-                                .background(Color(0xB818223D))
-                                .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(24.dp))
-                                .padding(horizontal = 18.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(22.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            modifier = Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.Top
                         ) {
-                            if (!remoteSharing) {
-                                GlassAction(
-                                    icon = if (isScreenSharing) Icons.Default.StopScreenShare else Icons.Default.ScreenShare,
-                                    label = if (bn) "স্ক্রিন শেয়ার" else "Screen Share",
-                                    tag = "screen_share_btn",
-                                    active = isScreenSharing
-                                ) { onToggleScreenShare(); interactionTick++ }
+                            GlassAction(
+                                icon = if (isVideoEnabled) Icons.Default.Videocam else Icons.Default.VideocamOff,
+                                label = if (bn) "ক্যামেরা চালু/বন্ধ" else "Camera On/Off",
+                                tag = "video_toggle_side_btn",
+                                active = !isVideoEnabled,
+                                activeColor = DkRed
+                            ) { onToggleVideo(); interactionTick++ }
+
+                            GlassAction(
+                                icon = Icons.Default.Cameraswitch,
+                                label = if (bn) "ক্যামেরা পাল্টান" else "Switch Camera",
+                                tag = "switch_camera_side_btn"
+                            ) { onSwitchCamera(); interactionTick++ }
+
+                            GlassAction(
+                                icon = if (isSpeakerMuted) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
+                                label = if (bn) "স্পিকার চালু/বন্ধ" else "Speaker On/Off",
+                                tag = "speaker_mute_side_btn",
+                                active = isSpeakerMuted,
+                                activeColor = DkRed
+                            ) { onToggleSpeakerMute(); interactionTick++ }
+
+                            GlassAction(
+                                icon = if (isMicMuted) Icons.Default.MicOff else Icons.Default.Mic,
+                                label = if (isMicMuted) AppStrings.get(currentLanguage, "mic_unmute") else AppStrings.get(currentLanguage, "mic_mute"),
+                                tag = "mic_side_btn",
+                                active = isMicMuted,
+                                activeColor = DkRed
+                            ) { onToggleMic(); interactionTick++ }
+                        }
+
+                        // vertical divider
+                        Box(
+                            modifier = Modifier
+                                .padding(horizontal = 4.dp)
+                                .width(1.dp)
+                                .height(104.dp)
+                                .background(Color(0x44FFFFFF))
+                        )
+
+                        // "More" panel: Screen Share + Voice Changer
+                        Column(
+                            modifier = Modifier.width(112.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(Brush.linearGradient(listOf(Color(0xFF1E6BFF), Color(0xFF6B2BFF)))),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Default.MoreHoriz, contentDescription = "More", tint = Color.White, modifier = Modifier.size(26.dp))
                             }
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = if (bn) "আরও" else "More",
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                modifier = Modifier.padding(top = 3.dp, bottom = 4.dp)
+                            )
+                            if (!remoteSharing) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { onToggleScreenShare(); interactionTick++ }
+                                        .testTag("screen_share_btn")
+                                        .padding(vertical = 4.dp, horizontal = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = if (isScreenSharing) Icons.Default.StopScreenShare else Icons.Default.ScreenShare,
+                                        contentDescription = "Share Screen",
+                                        tint = if (isScreenSharing) Color(0xFF22E07A) else Color.White,
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = if (bn) "স্ক্রিন শেয়ার" else "Screen Share",
+                                        color = Color.White,
+                                        fontSize = 11.sp,
+                                        lineHeight = 13.sp
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 2.dp, horizontal = 0.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 VoiceChangerButton(
                                     lang = currentLanguage,
                                     myVoice = myVoice,
@@ -1232,77 +1368,45 @@ private fun ActiveVideoCallView(
                                     onExpandedChange = { voiceMenuOpen = it; interactionTick++ },
                                     onSetMyVoice = onSetMyVoice,
                                     onSetTheirVoice = onSetTheirVoice,
-                                    idleColor = Color(0x33FFFFFF),
-                                    size = 48.dp
+                                    idleColor = Color.Transparent,
+                                    size = 32.dp
                                 )
-                                Spacer(modifier = Modifier.height(4.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
                                 Text(
                                     text = VoiceText.button(currentLanguage),
                                     color = Color.White,
-                                    fontSize = 11.sp
+                                    fontSize = 11.sp,
+                                    lineHeight = 13.sp
                                 )
                             }
                         }
                     }
 
-                    // glass control bar
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(30.dp))
-                            .background(Color(0xB818223D))
-                            .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(30.dp))
-                            .padding(horizontal = 10.dp, vertical = 14.dp),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.Top
-                    ) {
-                        GlassAction(
-                            icon = if (isVideoEnabled) Icons.Default.Videocam else Icons.Default.VideocamOff,
-                            label = if (isVideoEnabled) (if (bn) "ক্যামেরা চালু" else "Camera On") else (if (bn) "ক্যামেরা বন্ধ" else "Camera Off"),
-                            tag = "video_toggle_side_btn",
-                            active = !isVideoEnabled,
-                            activeColor = DkRed
-                        ) { onToggleVideo(); interactionTick++ }
-
-                        GlassAction(
-                            icon = Icons.Default.Cameraswitch,
-                            label = if (bn) "ক্যামেরা পাল্টান" else "Switch Camera",
-                            tag = "switch_camera_side_btn"
-                        ) { onSwitchCamera(); interactionTick++ }
-
-                        GlassAction(
-                            icon = if (isSpeakerMuted) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
-                            label = if (bn) "স্পিকার" else "Speaker",
-                            tag = "speaker_mute_side_btn",
-                            active = isSpeakerMuted,
-                            activeColor = DkRed
-                        ) { onToggleSpeakerMute(); interactionTick++ }
-
-                        GlassAction(
-                            icon = if (isMicMuted) Icons.Default.MicOff else Icons.Default.Mic,
-                            label = if (isMicMuted) AppStrings.get(currentLanguage, "mic_unmute") else AppStrings.get(currentLanguage, "mic_mute"),
-                            tag = "mic_side_btn",
-                            active = isMicMuted,
-                            activeColor = DkRed
-                        ) { onToggleMic(); interactionTick++ }
-
-                        GlassAction(
-                            icon = Icons.Default.MoreHoriz,
-                            label = if (bn) "আরও" else "More",
-                            tag = "video_more_btn",
-                            active = moreOpen
-                        ) { moreOpen = !moreOpen; interactionTick++ }
-                    }
-
                     Spacer(modifier = Modifier.height(14.dp))
-                    VideoCallButton(
-                        icon = Icons.Default.CallEnd,
-                        description = "End Call",
-                        containerColor = DkRed,
-                        iconTint = Color.White,
-                        tag = "end_video_call_btn",
-                        size = 68.dp
-                    ) { onEndCall() }
+
+                    // big red End Call with soft red glow
+                    Box(contentAlignment = Alignment.Center) {
+                        Box(
+                            modifier = Modifier
+                                .size(112.dp)
+                                .clip(CircleShape)
+                                .background(Brush.radialGradient(listOf(Color(0x66FF2D2D), Color.Transparent)))
+                        )
+                        VideoCallButton(
+                            icon = Icons.Default.CallEnd,
+                            description = "End Call",
+                            containerColor = Color(0xFFEF1F1F),
+                            iconTint = Color.White,
+                            tag = "end_video_call_btn",
+                            size = 80.dp
+                        ) { onEndCall() }
+                    }
+                    Text(
+                        text = AppStrings.get(currentLanguage, "end_call"),
+                        color = Color.White,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
         }
@@ -1381,15 +1485,16 @@ private fun GlassAction(
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.width(62.dp)
+        modifier = Modifier.width(66.dp)
     ) {
         IconButton(
             onClick = onClick,
             colors = IconButtonDefaults.iconButtonColors(
-                containerColor = if (active) activeColor else Color(0x33FFFFFF)
+                containerColor = if (active) activeColor else Color(0xE61E40D8)
             ),
             modifier = Modifier
-                .size(48.dp)
+                .size(50.dp)
+                .border(1.5.dp, Color(0x886D8CFF), CircleShape)
                 .testTag(tag)
         ) {
             Icon(
