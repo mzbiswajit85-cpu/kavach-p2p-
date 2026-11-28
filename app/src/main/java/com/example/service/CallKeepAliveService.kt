@@ -251,6 +251,14 @@ class CallKeepAliveService : Service() {
         val title = tr(NotifText.INCOMING)
         val kind = if (video) tr(NotifText.VIDEO) else tr(NotifText.AUDIO)
         val full = activityIntent(4, incoming = true, answer = false)
+
+        // App-styled banner: soft blue-violet card, red round Decline + green round Answer
+        val rv = RemoteViews(packageName, com.example.R.layout.notif_incoming)
+        rv.setTextViewText(com.example.R.id.n_title, "$title • $who")
+        rv.setTextViewText(com.example.R.id.n_text, kind)
+        rv.setOnClickPendingIntent(com.example.R.id.n_decline, serviceIntent(2, ACTION_END_CALL))
+        rv.setOnClickPendingIntent(com.example.R.id.n_answer, activityIntent(3, incoming = true, answer = true))
+
         return NotificationCompat.Builder(this, CHANNEL_INCOMING)
             .setSmallIcon(android.R.drawable.stat_sys_phone_call)
             .setContentTitle("$title • $who")
@@ -264,16 +272,10 @@ class CallKeepAliveService : Service() {
             .setTimeoutAfter(60_000L)
             .setContentIntent(full)
             .setFullScreenIntent(full, true)
-            .addAction(
-                android.R.drawable.ic_menu_close_clear_cancel,
-                tr(NotifText.DECLINE),
-                serviceIntent(2, ACTION_END_CALL)
-            )
-            .addAction(
-                android.R.drawable.ic_menu_call,
-                tr(NotifText.ANSWER),
-                activityIntent(3, incoming = true, answer = true)
-            )
+            .setStyle(NotificationCompat.DecoratedCustomViewStyle())
+            .setCustomContentView(rv)
+            .setCustomHeadsUpContentView(rv)
+            .setCustomBigContentView(rv)
             .build()
     }
 
@@ -304,7 +306,9 @@ class CallKeepAliveService : Service() {
                     try {
                         nm.notify(NOTIF_ID, buildOngoingNotification())
                         wakeScreen(status == CallStatus.RINGING_INCOMING)
-                        if (status == CallStatus.RINGING_INCOMING) {
+                        // The pop-up is only for when I am in ANOTHER app / the screen is off.
+                        // Inside Kavach the full incoming-call screen is already on top.
+                        if (status == CallStatus.RINGING_INCOMING && !AppState.visible) {
                             nm.notify(INCOMING_ID, buildIncomingNotification())
                         } else {
                             nm.cancel(INCOMING_ID)
