@@ -8,6 +8,8 @@ import org.webrtc.VideoSink
 import org.webrtc.RendererCommon
 import org.webrtc.SurfaceViewRenderer
 import org.webrtc.VideoTrack
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.withStyle
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.ui.draw.shadow
@@ -1197,8 +1199,8 @@ private fun ActiveVideoCallView(
                     Column {
                         Text(
                             text = androidx.compose.ui.text.buildAnnotatedString {
-                                androidx.compose.ui.text.withStyle(androidx.compose.ui.text.SpanStyle(color = com.example.ui.components.KNavy)) { append("Kavach ") }
-                                androidx.compose.ui.text.withStyle(androidx.compose.ui.text.SpanStyle(color = com.example.ui.components.KBrandViolet)) { append("P2P") }
+                                withStyle(SpanStyle(color = com.example.ui.components.KNavy)) { append("Kavach ") }
+                                withStyle(SpanStyle(color = com.example.ui.components.KBrandViolet)) { append("P2P") }
                             },
                             fontSize = 20.sp,
                             fontWeight = FontWeight.ExtraBold
