@@ -411,14 +411,16 @@ fun MainDashboardScreen(
 
     // ---- incoming call overlay (above the tabs, the top bar and the bottom bar)
     if (incomingRinging) {
-        Box(
+        Box(modifier = Modifier.fillMaxSize()) {
+          // solid page + picture, so the tab underneath can no longer show through (double text)
+          com.example.ui.components.KavachAmbientBackground()
+          Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(PageBrush)
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .padding(16.dp)
-        ) {
+          ) {
             BouncingRingingView(
                 peerName = peerName,
                 callType = callType,
@@ -432,6 +434,7 @@ fun MainDashboardScreen(
                 isLocked = deviceLocked,
                 onUnlock = { requestPhoneUnlock(context, keyguard) }
             )
+          }
         }
     }
     } // Box
