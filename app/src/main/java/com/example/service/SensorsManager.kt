@@ -13,6 +13,9 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.provider.Settings
+import org.tensorflow.lite.Interpreter
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import com.example.model.DetectionLog
 import com.example.model.DetectionTriggerType
 import kotlinx.coroutines.CoroutineScope
@@ -87,8 +90,12 @@ class SensorsManager(private val context: Context) : SensorEventListener {
         prefs.edit().putBoolean("power", on).apply()
     }
 
+    // ---- Drop detection state: free-fall -> impact -> phone lies (almost) still afterwards
     private var inFreefallWindow = false
     private var freefallTimestamp = 0L
+    private var impactAt = 0L            // 0 = no impact waiting to be checked
+    private var impactValue = 0f
+    private var movedAfterImpact = false
 
     private var audioRecordJob: Job? = null
     private var screenOffReceiver: BroadcastReceiver? = null
@@ -97,7 +104,7 @@ class SensorsManager(private val context: Context) : SensorEventListener {
         sensorsRunning = true
         // 1. Accelerometer for drop detection
         accelerometer?.let {
-            sensorManager?.registerListener(this, it, SensorManager.SENSOR_DELAY_UI)
+            sensorManager?.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
         }
 
         // 2. Screen off receiver for intentional power press
@@ -127,18 +134,38 @@ class SensorsManager(private val context: Context) : SensorEventListener {
         _currentAcceleration.value = totalAcc
 
         val now = System.currentTimeMillis()
-        // Free-fall: total acceleration drops below 3.0 m/s^2 (near zero g)
+
+        // STEP 3 (after an impact): a real drop ends with the phone lying on the ground. After the
+        // first moments of bouncing/rattling (0.5 s) the phone must stay almost completely still
+        // until 1.5 s. A jump with the phone in the hand never gets this still, so it is ignored.
+        if (impactAt != 0L) {
+            val since = now - impactAt
+            if (since >= 500L && kotlin.math.abs(totalAcc - 9.81f) > 1.3f) movedAfterImpact = true
+            if (since >= 1500L) {
+                val hit = !movedAfterImpact
+                val v = impactValue
+                impactAt = 0L
+                if (hit) {
+                    triggerDetection(
+                        DetectionTriggerType.MOBILE_DROP,
+                        "Phone dropped: free-fall, impact (${String.format("%.1f", v)} m/s²) and then lay still",
+                        "${String.format("%.1f", v)} m/s²"
+                    )
+                }
+            }
+            return
+        }
+
+        // STEP 1: free-fall (total acceleration near zero)
         if (totalAcc < 3.0f) {
             inFreefallWindow = true
             freefallTimestamp = now
-        } else if (inFreefallWindow && totalAcc > 22.0f && (now - freefallTimestamp) < 700) {
-            // Freefall followed immediately by high G shock impact = phone dropped!
+        // STEP 2: hard impact right after the free-fall
+        } else if (inFreefallWindow && totalAcc > DROP_IMPACT_MS2 && (now - freefallTimestamp) < 700) {
             inFreefallWindow = false
-            triggerDetection(
-                DetectionTriggerType.MOBILE_DROP,
-                "Hardware Accelerometer detected phone drop impact (${String.format("%.1f", totalAcc)} m/s²)",
-                "${String.format("%.1f", totalAcc)} m/s²"
-            )
+            impactAt = now
+            impactValue = totalAcc
+            movedAfterImpact = false
         } else if (now - freefallTimestamp > 800) {
             inFreefallWindow = false
         }
@@ -195,18 +222,59 @@ class SensorsManager(private val context: Context) : SensorEventListener {
         }
     }
 
+    // ---------------------------------------------------------------- Shout detection (on-device AI)
+    // Uses Google's YAMNet model (assets/yamnet.tflite). It listens to 1-second windows and gives a
+    // score for 521 sound classes; we only look at Shout / Bellow / Yell / Children shouting /
+    // Screaming. Music, engines, wind, normal speech are other classes, so they do not trigger.
+    // If the model file is missing the old loudness rule (> 85 for ~1.5 s) is used instead.
+    private var yamnet: Interpreter? = null
+    private var yamnetOutShape: IntArray = intArrayOf(1, 521)
+
+    private fun loadYamnet(): Interpreter? {
+        yamnet?.let { return it }
+        return try {
+            val bytes = context.assets.open("yamnet.tflite").use { it.readBytes() }
+            val buf = ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder())
+            buf.put(bytes); buf.rewind()
+            val interp = Interpreter(buf)
+            yamnetOutShape = interp.getOutputTensor(0).shape()
+            yamnet = interp
+            interp
+        } catch (_: Throwable) { null }
+    }
+
+    /** highest shout-like score (0..1) for one 15600-sample (16 kHz) window, or -1 on error */
+    private fun shoutScore(window: FloatArray): Float {
+        val itp = yamnet ?: return -1f
+        return try {
+            val classes = yamnetOutShape.last()
+            val out = Array(1) { FloatArray(classes) }
+            val flat = FloatArray(classes)
+            if (yamnetOutShape.size == 1) {
+                itp.run(window, flat)
+            } else {
+                itp.run(window, out)
+                System.arraycopy(out[0], 0, flat, 0, classes)
+            }
+            var best = 0f
+            for (i in SHOUT_CLASSES) if (i < classes && flat[i] > best) best = flat[i]
+            best
+        } catch (_: Throwable) { -1f }
+    }
+
     @SuppressLint("MissingPermission")
     private fun startAngryToneMonitor() {
         if (audioRecordJob != null) return
         audioRecordJob = scope.launch(Dispatchers.IO) {
             _isListeningAngryTone.value = true
-            val sampleRate = 8000
+            val sampleRate = 16000
             val minBuf = AudioRecord.getMinBufferSize(
                 sampleRate,
                 AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT
-            ).coerceAtLeast(1024)
+            ).coerceAtLeast(4096)
 
+            val model = loadYamnet()
             var audioRecord: AudioRecord? = null
             try {
                 audioRecord = AudioRecord(
@@ -214,40 +282,68 @@ class SensorsManager(private val context: Context) : SensorEventListener {
                     sampleRate,
                     AudioFormat.CHANNEL_IN_MONO,
                     AudioFormat.ENCODING_PCM_16BIT,
-                    minBuf
+                    minBuf * 2
                 )
                 if (audioRecord.state == AudioRecord.STATE_INITIALIZED) {
                     audioRecord.startRecording()
-                    val buffer = ShortArray(minBuf)
-                    var angryCount = 0
+                    val buffer = ShortArray(3200)                  // 0.2 s per read
+                    val ring = ShortArray(YAMNET_WINDOW)           // last ~1 s of sound
+                    var ringFill = 0
+                    var sinceInference = 0
+                    var hits = 0                                   // consecutive shout windows
+                    var loudCount = 0                              // fallback rule counter
+                    val floats = FloatArray(YAMNET_WINDOW)
 
                     while (isActive) {
                         val read = audioRecord.read(buffer, 0, buffer.size)
                         if (read > 0) {
                             var sum = 0.0
-                            for (i in 0 until read) {
-                                sum += (buffer[i] * buffer[i]).toDouble()
-                            }
+                            for (i in 0 until read) sum += (buffer[i] * buffer[i]).toDouble()
                             val amplitude = sqrt(sum / read)
                             val db = if (amplitude > 0) (20 * log10(amplitude)).toFloat().coerceIn(20f, 100f) else 20f
                             _currentDecibel.value = db
 
-                            // Screaming / angry voice threshold: sustained > 82 dB
-                            if (db > 82f) {
-                                angryCount++
-                                if (angryCount >= 3) {
-                                    angryCount = 0
-                                    triggerDetection(
-                                        DetectionTriggerType.ANGRY_TONE,
-                                        "Acoustic Monitor detected shouting/angry tone ($db dB)",
-                                        "${db.toInt()} dB"
-                                    )
+                            if (model != null) {
+                                // slide the new samples into the 1-second ring
+                                if (read >= YAMNET_WINDOW) {
+                                    System.arraycopy(buffer, read - YAMNET_WINDOW, ring, 0, YAMNET_WINDOW)
+                                } else {
+                                    System.arraycopy(ring, read, ring, 0, YAMNET_WINDOW - read)
+                                    System.arraycopy(buffer, 0, ring, YAMNET_WINDOW - read, read)
+                                }
+                                ringFill = (ringFill + read).coerceAtMost(YAMNET_WINDOW)
+                                sinceInference += read
+                                if (ringFill >= YAMNET_WINDOW && sinceInference >= 6400) {   // every ~0.4 s
+                                    sinceInference = 0
+                                    for (i in 0 until YAMNET_WINDOW) floats[i] = ring[i] / 32768f
+                                    val score = shoutScore(floats)
+                                    // must be a shout AND really loud (a distant/quiet shout is ignored)
+                                    if (score >= SHOUT_SCORE && db >= 65f) hits++ else hits = 0
+                                    if (hits >= 2) {
+                                        hits = 0
+                                        triggerDetection(
+                                            DetectionTriggerType.ANGRY_TONE,
+                                            "AI heard shouting (score ${(score * 100).toInt()}%, ${db.toInt()} dB)",
+                                            "${(score * 100).toInt()}% / ${db.toInt()} dB"
+                                        )
+                                    }
                                 }
                             } else {
-                                angryCount = 0
+                                // fallback when yamnet.tflite is not in the app
+                                if (db > 85f) {
+                                    loudCount++
+                                    if (loudCount >= 8) {
+                                        loudCount = 0
+                                        triggerDetection(
+                                            DetectionTriggerType.ANGRY_TONE,
+                                            "Acoustic Monitor detected shouting/angry tone ($db dB)",
+                                            "${db.toInt()} dB"
+                                        )
+                                    }
+                                } else loudCount = 0
                             }
                         }
-                        delay(100)
+                        delay(20)
                     }
                 }
             } catch (_: Exception) {
@@ -280,28 +376,11 @@ class SensorsManager(private val context: Context) : SensorEventListener {
         _detectionEvents.tryEmit(log)
     }
 
-    // Manual test triggers from UI buttons
-    fun simulateMobileDrop() {
-        triggerDetection(
-            DetectionTriggerType.MOBILE_DROP,
-            "User triggered Mobile Drop test button (Freefall + 26.4 m/s² impact simulated)",
-            "26.4 m/s²"
-        )
-    }
-
-    fun simulateAngryTone() {
-        triggerDetection(
-            DetectionTriggerType.ANGRY_TONE,
-            "User triggered Angry Tone test button (Agitated tone / 88 dB peak simulated)",
-            "88 dB"
-        )
-    }
-
-    fun simulatePowerPress() {
-        triggerDetection(
-            DetectionTriggerType.POWER_BUTTON_PRESS,
-            "User triggered Intentional Power Button Press disconnect test",
-            "Power Key Simulation"
-        )
+    companion object {
+        private const val DROP_IMPACT_MS2 = 25.0f          // impact after free-fall (m/s²)
+        private const val YAMNET_WINDOW = 15600            // 0.975 s at 16 kHz
+        private const val SHOUT_SCORE = 0.45f              // 0..1, how sure the AI must be
+        // YAMNet class numbers: Shout, Bellow, Yell, Children shouting, Screaming
+        private val SHOUT_CLASSES = intArrayOf(6, 7, 9, 10, 11)
     }
 }
