@@ -308,11 +308,6 @@ fun ChatAndMediaScreen(
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Bold
                         )
-                        Text(
-                            text = if (isPaired) UiText.get(currentLanguage, "chat_sub") else UiText.get(currentLanguage, "chat_locked"),
-                            color = TextSecondary,
-                            fontSize = 12.sp
-                        )
                     }
                 }
             }
@@ -435,15 +430,6 @@ fun ChatAndMediaScreen(
                                 contentDescription = null,
                                 tint = if (isPaired) EmeraldGreen.copy(alpha = 0.5f) else TextMuted,
                                 modifier = Modifier.size(48.dp)
-                            )
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Text(
-                                text = if (isPaired) UiText.get(currentLanguage, "chat_ready")
-                                else AppStrings.get(currentLanguage, "locked_banner"),
-                                color = TextMuted,
-                                fontSize = 13.sp,
-                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                                lineHeight = 18.sp
                             )
                         }
                     }
