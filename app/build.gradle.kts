@@ -112,6 +112,8 @@ dependencies {
   implementation(libs.firebase.firestore)
   // Real WebRTC (audio/video calls + data channel for chat & files)
   implementation(libs.stream.webrtc)
+  // On-device sound AI (YAMNet) that tells a real shout from music / engines / wind
+  implementation("org.tensorflow:tensorflow-lite:2.16.1")
 
   // Uncomment ALL FOUR of the following dependencies together to use Firebase Auth and Google
   // Sign-In via Credential Manager:
