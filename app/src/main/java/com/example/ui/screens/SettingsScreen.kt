@@ -119,11 +119,6 @@ fun SettingsScreen(
                                 fontSize = 18.sp,
                                 fontWeight = FontWeight.Bold
                             )
-                            Text(
-                                text = UiText.get(currentLanguage, "lang_desc"),
-                                color = TextSecondary,
-                                fontSize = 12.sp
-                            )
                         }
                         Icon(
                             imageVector = if (languageExpanded) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowRight,
@@ -242,46 +237,6 @@ fun SettingsScreen(
                         fontWeight = FontWeight.SemiBold
                     )
 
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = UiText.get(currentLanguage, "policy"),
-                        color = TextMuted,
-                        fontSize = 11.sp
-                    )
-
-                    Spacer(modifier = Modifier.height(12.dp))
-                    OutlinedButton(
-                        onClick = {
-                            deviceManager.resetLockForTesting()
-                            resetMessage = UiText.get(currentLanguage, "lock_reset_done")
-                        },
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = NeonRedBright),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, NeonRed.copy(alpha = 0.5f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("reset_lock_btn")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.LockReset,
-                            contentDescription = null,
-                            tint = NeonRedBright,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = AppStrings.get(currentLanguage, "test_override"),
-                            fontSize = 12.sp
-                        )
-                    }
-
-                    resetMessage?.let {
-                        Text(
-                            text = it,
-                            color = EmeraldGreen,
-                            fontSize = 11.sp,
-                            modifier = Modifier.padding(top = 6.dp)
-                        )
-                    }
                 }
             }
         }
@@ -306,16 +261,6 @@ fun SettingsScreen(
                         text = "${UiText.get(currentLanguage, "active_net")}: $carrierName",
                         color = EmeraldGreen,
                         fontSize = 12.sp
-                    )
-                    Text(
-                        text = UiText.get(currentLanguage, "routing"),
-                        color = TextSecondary,
-                        fontSize = 12.sp
-                    )
-                    Text(
-                        text = UiText.get(currentLanguage, "signal"),
-                        color = TextMuted,
-                        fontSize = 11.sp
                     )
                 }
             }
