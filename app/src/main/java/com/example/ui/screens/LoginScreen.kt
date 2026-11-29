@@ -149,6 +149,10 @@ fun LoginScreen(
             }
             is DeviceLockResult.Allowed -> {
                 wrongCount = 0
+                // The very first username + password are saved on this phone RIGHT AWAY (as hashes),
+                // whether or not a pairing happens. From then on every login must match them,
+                // until the 15 days pass or "Reset" (clear all data) is used.
+                deviceManager.bindIfNeeded(username, password)
                 onLoginSuccess(username.trim(), password.trim())
             }
         }
