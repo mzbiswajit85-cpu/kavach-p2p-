@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import com.example.model.ExtraText
+
 import org.webrtc.EglBase
 import org.webrtc.EglRenderer
 import org.webrtc.GlRectDrawer
@@ -322,13 +324,11 @@ private fun CallingDashboardView(
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold
                     )
-                    if (isPaired) {
-                        Text(
-                            text = "${UiText.get(currentLanguage, "paired_devices")} ${android.os.Build.MODEL} ↔ $peerName",
-                            color = TextSecondary,
-                            fontSize = 11.sp
-                        )
-                    }
+                    Text(
+                        text = if (isPaired) "${UiText.get(currentLanguage, "paired_devices")} ${android.os.Build.MODEL} ↔ $peerName" else UiText.get(currentLanguage, "core_rule"),
+                        color = TextSecondary,
+                        fontSize = 11.sp
+                    )
                 }
             }
         }
@@ -340,7 +340,7 @@ private fun CallingDashboardView(
             iconBg = Color(0xFFE7F0FF),
             iconTint = Color(0xFF015FFC),
             title = AppStrings.get(currentLanguage, "audio_call"),
-            subtitle = "",
+            subtitle = if (isPaired) UiText.get(currentLanguage, "voice_stream") else UiText.get(currentLanguage, "locked_link"),
             buttonText = AppStrings.get(currentLanguage, "start_call"),
             enabled = isPaired,
             tag = "start_audio_call_btn",
@@ -352,7 +352,7 @@ private fun CallingDashboardView(
             iconBg = Color(0xFFF1E8FF),
             iconTint = Color(0xFF8B22FC),
             title = AppStrings.get(currentLanguage, "video_call"),
-            subtitle = "",
+            subtitle = if (isPaired) UiText.get(currentLanguage, "video_hd") else UiText.get(currentLanguage, "locked_link"),
             buttonText = AppStrings.get(currentLanguage, "start_call"),
             enabled = isPaired,
             tag = "start_video_call_btn",
@@ -480,7 +480,7 @@ private fun CallActionCard(
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(text = title, fontSize = 19.sp, fontWeight = FontWeight.Bold, color = if (enabled) TextPrimary else TextMuted)
-                if (subtitle.isNotBlank()) Text(text = subtitle, fontSize = 12.sp, color = TextSecondary)
+                Text(text = subtitle, fontSize = 12.sp, color = TextSecondary)
             }
             Spacer(modifier = Modifier.width(8.dp))
             com.example.ui.components.KavachGradientPill(
@@ -559,6 +559,13 @@ internal fun BouncingRingingView(
             )
         }
 
+        Text(
+            text = if (callType == CallType.VIDEO) UiText.get(currentLanguage, "direct_video") else UiText.get(currentLanguage, "direct_audio"),
+            color = DkTextMuted,
+            fontSize = 13.sp,
+            modifier = Modifier.padding(top = 4.dp)
+        )
+
         Spacer(modifier = Modifier.height(48.dp))
 
         // Bouncing animated calling avatar with concentric ripple rings
@@ -587,7 +594,7 @@ internal fun BouncingRingingView(
         if (isIncoming && isLocked) {
             // PHONE IS LOCKED: the call can only be ended from here. To answer, unlock the phone first.
             Text(
-                text = if (bn) "রিসিভ করতে আগে ফোন আনলক করুন" else "Unlock the phone to answer",
+                text = ExtraText.get(currentLanguage, "unlock_to_answer"),
                 color = DkTextMuted,
                 fontSize = 13.sp,
                 textAlign = TextAlign.Center,
@@ -656,7 +663,7 @@ internal fun BouncingRingingView(
                     }
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = if (bn) "প্রত্যাখ্যান" else "Decline",
+                        text = ExtraText.get(currentLanguage, "decline"),
                         color = DkRed,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold
@@ -682,7 +689,7 @@ internal fun BouncingRingingView(
                     }
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = if (bn) "রিসিভ" else "Accept",
+                        text = ExtraText.get(currentLanguage, "accept"),
                         color = DkGreen,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold
@@ -1206,7 +1213,7 @@ private fun ActiveVideoCallView(
                             Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(DkGreen))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = if (bn) "সংযুক্ত" else "Connected",
+                                text = ExtraText.get(currentLanguage, "connected"),
                                 color = Color(0xFF0A8F4E),
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold
@@ -1272,7 +1279,7 @@ private fun ActiveVideoCallView(
                                 modifier = Modifier.weight(1f),
                                 compact = compact,
                                 icon = if (isVideoEnabled) Icons.Default.Videocam else Icons.Default.VideocamOff,
-                                label = if (bn) "ক্যামেরা চালু/বন্ধ" else "Camera On/Off",
+                                label = ExtraText.get(currentLanguage, "camera_toggle"),
                                 tag = "video_toggle_side_btn",
                                 active = !isVideoEnabled,
                                 activeColor = DkRed
@@ -1282,7 +1289,7 @@ private fun ActiveVideoCallView(
                                 modifier = Modifier.weight(1f),
                                 compact = compact,
                                 icon = Icons.Default.Cameraswitch,
-                                label = if (bn) "ক্যামেরা পাল্টান" else "Switch Camera",
+                                label = ExtraText.get(currentLanguage, "switch_camera"),
                                 tag = "switch_camera_side_btn"
                             ) { onSwitchCamera(); interactionTick++ }
 
@@ -1290,7 +1297,7 @@ private fun ActiveVideoCallView(
                                 modifier = Modifier.weight(1f),
                                 compact = compact,
                                 icon = if (isSpeakerMuted) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
-                                label = if (bn) "স্পিকার চালু/বন্ধ" else "Speaker On/Off",
+                                label = ExtraText.get(currentLanguage, "speaker_toggle"),
                                 tag = "speaker_mute_side_btn",
                                 active = isSpeakerMuted,
                                 activeColor = DkRed
@@ -1333,7 +1340,7 @@ private fun ActiveVideoCallView(
                                 Icon(Icons.Default.MoreHoriz, contentDescription = "More", tint = Color.White, modifier = Modifier.size(26.dp))
                             }
                             Text(
-                                text = if (bn) "আরও" else "More",
+                                text = ExtraText.get(currentLanguage, "more"),
                                 color = Color.White,
                                 fontSize = 12.sp,
                                 modifier = Modifier.padding(top = 3.dp, bottom = 4.dp)
@@ -1358,7 +1365,7 @@ private fun ActiveVideoCallView(
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(
-                                        text = if (bn) "স্ক্রিন শেয়ার" else "Screen Share",
+                                        text = ExtraText.get(currentLanguage, "screen_share"),
                                         color = Color.White,
                                         fontSize = 11.sp,
                                         lineHeight = 13.sp
