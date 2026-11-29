@@ -599,21 +599,6 @@ fun LoginScreen(
                         Text(UiText.get(currentLanguage, "ok"))
                     }
                 },
-                dismissButton = {
-                    TextButton(
-                        onClick = {
-                            deviceManager.resetLockForTesting()
-                            blockedInfo = null
-                            errorMessage = "15-day device lock reset for testing."
-                        }
-                    ) {
-                        Text(
-                            text = AppStrings.get(currentLanguage, "test_override"),
-                            color = TextSecondary,
-                            fontSize = 12.sp
-                        )
-                    }
-                }
             )
         }
     }
