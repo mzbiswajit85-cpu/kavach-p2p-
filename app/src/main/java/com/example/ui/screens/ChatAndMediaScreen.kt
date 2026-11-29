@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import com.example.model.ExtraText
+
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -308,6 +310,11 @@ fun ChatAndMediaScreen(
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Bold
                         )
+                        Text(
+                            text = if (isPaired) UiText.get(currentLanguage, "chat_sub") else UiText.get(currentLanguage, "chat_locked"),
+                            color = TextSecondary,
+                            fontSize = 12.sp
+                        )
                     }
                 }
             }
@@ -430,6 +437,15 @@ fun ChatAndMediaScreen(
                                 contentDescription = null,
                                 tint = if (isPaired) EmeraldGreen.copy(alpha = 0.5f) else TextMuted,
                                 modifier = Modifier.size(48.dp)
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Text(
+                                text = if (isPaired) UiText.get(currentLanguage, "chat_ready")
+                                else AppStrings.get(currentLanguage, "locked_banner"),
+                                color = TextMuted,
+                                fontSize = 13.sp,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                lineHeight = 18.sp
                             )
                         }
                     }
@@ -767,7 +783,7 @@ fun ChatMessageItem(
                             onClick = {
                                 menuOpen = false
                                 clipboard.setText(AnnotatedString(msg.text))
-                                Toast.makeText(ctx, "Copied", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(ctx, ExtraText.get(currentLanguage, "copied"), Toast.LENGTH_SHORT).show()
                             }
                         )
                     }
@@ -970,7 +986,7 @@ fun ChatMessageItem(
                                 ) {
                                     Icon(Icons.Default.Close, "Cancel", tint = NeonRedBright, modifier = Modifier.size(16.dp))
                                     Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Cancel", color = NeonRedBright, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    Text(ExtraText.get(currentLanguage, "cancel"), color = NeonRedBright, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                 }
                             }
                             if (isMe && (failed || inProgress)) {
@@ -984,7 +1000,7 @@ fun ChatMessageItem(
                                 ) {
                                     Icon(Icons.Default.Refresh, "Retry", tint = EmeraldGreen, modifier = Modifier.size(16.dp))
                                     Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Retry", color = EmeraldGreen, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    Text(ExtraText.get(currentLanguage, "retry"), color = EmeraldGreen, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
@@ -1026,7 +1042,7 @@ fun ChatMessageItem(
                                 .size(16.dp)
                                 .clickable {
                                     clipboard.setText(AnnotatedString(msg.text))
-                                    Toast.makeText(ctx, "Copied", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(ctx, ExtraText.get(currentLanguage, "copied"), Toast.LENGTH_SHORT).show()
                                 }
                         )
                     } else {
