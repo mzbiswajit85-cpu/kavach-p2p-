@@ -322,11 +322,13 @@ private fun CallingDashboardView(
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold
                     )
-                    Text(
-                        text = if (isPaired) "${UiText.get(currentLanguage, "paired_devices")} ${android.os.Build.MODEL} ↔ $peerName" else UiText.get(currentLanguage, "core_rule"),
-                        color = TextSecondary,
-                        fontSize = 11.sp
-                    )
+                    if (isPaired) {
+                        Text(
+                            text = "${UiText.get(currentLanguage, "paired_devices")} ${android.os.Build.MODEL} ↔ $peerName",
+                            color = TextSecondary,
+                            fontSize = 11.sp
+                        )
+                    }
                 }
             }
         }
@@ -338,7 +340,7 @@ private fun CallingDashboardView(
             iconBg = Color(0xFFE7F0FF),
             iconTint = Color(0xFF015FFC),
             title = AppStrings.get(currentLanguage, "audio_call"),
-            subtitle = if (isPaired) UiText.get(currentLanguage, "voice_stream") else UiText.get(currentLanguage, "locked_link"),
+            subtitle = "",
             buttonText = AppStrings.get(currentLanguage, "start_call"),
             enabled = isPaired,
             tag = "start_audio_call_btn",
@@ -350,7 +352,7 @@ private fun CallingDashboardView(
             iconBg = Color(0xFFF1E8FF),
             iconTint = Color(0xFF8B22FC),
             title = AppStrings.get(currentLanguage, "video_call"),
-            subtitle = if (isPaired) UiText.get(currentLanguage, "video_hd") else UiText.get(currentLanguage, "locked_link"),
+            subtitle = "",
             buttonText = AppStrings.get(currentLanguage, "start_call"),
             enabled = isPaired,
             tag = "start_video_call_btn",
@@ -478,7 +480,7 @@ private fun CallActionCard(
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(text = title, fontSize = 19.sp, fontWeight = FontWeight.Bold, color = if (enabled) TextPrimary else TextMuted)
-                Text(text = subtitle, fontSize = 12.sp, color = TextSecondary)
+                if (subtitle.isNotBlank()) Text(text = subtitle, fontSize = 12.sp, color = TextSecondary)
             }
             Spacer(modifier = Modifier.width(8.dp))
             com.example.ui.components.KavachGradientPill(
@@ -556,13 +558,6 @@ internal fun BouncingRingingView(
                 modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)
             )
         }
-
-        Text(
-            text = if (callType == CallType.VIDEO) UiText.get(currentLanguage, "direct_video") else UiText.get(currentLanguage, "direct_audio"),
-            color = DkTextMuted,
-            fontSize = 13.sp,
-            modifier = Modifier.padding(top = 4.dp)
-        )
 
         Spacer(modifier = Modifier.height(48.dp))
 
