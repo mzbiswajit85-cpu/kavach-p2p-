@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import com.example.model.ExtraText
+
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.material.icons.filled.VerifiedUser
@@ -130,6 +132,11 @@ fun DetectionsScreen(
                         fontSize = 17.sp,
                         fontWeight = FontWeight.Bold
                     )
+                    Text(
+                        text = if (isPaired) UiText.get(currentLanguage, "sensors_armed") else UiText.get(currentLanguage, "sensors_locked"),
+                        color = if (isPaired) Color(0xFF1F5E43) else TextSecondary,
+                        fontSize = 12.sp
+                    )
                 }
             }
         }
@@ -164,10 +171,15 @@ fun DetectionsScreen(
                         Spacer(modifier = Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = if (bn) "ডিসকানেক্ট হলে দুজনেই লগইনে" else "Both back to login on disconnect",
+                                text = ExtraText.get(currentLanguage, "force_title"),
                                 color = TextPrimary,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = ExtraText.get(currentLanguage, "force_sub"),
+                                color = TextSecondary,
+                                fontSize = 11.sp
                             )
                         }
                         Switch(
@@ -183,7 +195,7 @@ fun DetectionsScreen(
             item {
                 DetectionCard(
                     title = AppStrings.get(currentLanguage, "drop_detection"),
-                    description = "",
+                    description = AppStrings.get(currentLanguage, "drop_desc"),
                     icon = Icons.Default.Vibration,
                     isPaired = isPaired,
                     telemetryText = "${UiText.get(currentLanguage, "tele_acc")}: ${String.format("%.1f", currentAcc)} m/s²",
@@ -201,10 +213,10 @@ fun DetectionsScreen(
             item {
                 DetectionCard(
                     title = AppStrings.get(currentLanguage, "angry_detection"),
-                    description = "",
+                    description = AppStrings.get(currentLanguage, "angry_desc"),
                     icon = Icons.Default.Hearing,
                     isPaired = isPaired,
-                    telemetryText = "${UiText.get(currentLanguage, "tele_sound")}: ${currentDb.toInt()} dB",
+                    telemetryText = "${UiText.get(currentLanguage, "tele_sound")}: ${currentDb.toInt()} dB (>82 dB)",
                     progressValue = ((currentDb - 20f) / 80f).coerceIn(0f, 1f),
                     testButtonLabel = AppStrings.get(currentLanguage, "test_angry"),
                     testTag = "trigger_angry_tone_btn",
@@ -219,10 +231,10 @@ fun DetectionsScreen(
             item {
                 DetectionCard(
                     title = AppStrings.get(currentLanguage, "power_detection"),
-                    description = "",
+                    description = AppStrings.get(currentLanguage, "power_desc"),
                     icon = Icons.Default.PowerSettingsNew,
                     isPaired = isPaired,
-                    telemetryText = "",
+                    telemetryText = UiText.get(currentLanguage, "tele_power"),
                     progressValue = 1.0f,
                     testButtonLabel = AppStrings.get(currentLanguage, "test_power"),
                     testTag = "trigger_power_press_btn",
@@ -340,14 +352,12 @@ private fun DetectionCard(
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold
                     )
-                    if (description.isNotBlank()) {
-                        Text(
-                            text = description,
-                            color = TextSecondary,
-                            fontSize = 13.sp,
-                            lineHeight = 17.sp
-                        )
-                    }
+                    Text(
+                        text = description,
+                        color = TextSecondary,
+                        fontSize = 13.sp,
+                        lineHeight = 17.sp
+                    )
                 }
                 Spacer(modifier = Modifier.width(8.dp))
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -376,16 +386,14 @@ private fun DetectionCard(
 
             // Real-time telemetry: monospace line + blue-violet gradient bar (green when fully armed)
             val armedFull = progressValue >= 1f
-            if (!isOn || telemetryText.isNotBlank()) {
-                Text(
-                    text = if (isOn) telemetryText else UiText.get(currentLanguage, "detection_off"),
-                    color = if (!isPaired) TextMuted else if (armedFull) Color(0xFF0A7A3E) else Color(0xFF015FFC),
-                    fontSize = 16.sp,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-            }
+            Text(
+                text = if (isOn) telemetryText else UiText.get(currentLanguage, "detection_off"),
+                color = if (!isPaired) TextMuted else if (armedFull) Color(0xFF0A7A3E) else Color(0xFF015FFC),
+                fontSize = 16.sp,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(modifier = Modifier.height(8.dp))
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -404,6 +412,42 @@ private fun DetectionCard(
                 )
             }
 
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // Red "Simulate ..." label: shown for the look only, tapping it does nothing
+            Button(
+                onClick = {},
+                enabled = isPaired && isOn,
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color(0xFFFDE8EE),
+                    contentColor = Color(0xFFDC2626),
+                    disabledContainerColor = Color(0xFFECEEF6),
+                    disabledContentColor = TextMuted
+                ),
+                border = androidx.compose.foundation.BorderStroke(
+                    1.dp,
+                    if (isPaired) Color(0xFFF2A9B8) else Color.Transparent
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .testTag(testTag)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.ReportProblem,
+                    contentDescription = null,
+                    tint = if (isPaired) Color(0xFFDC2626) else TextMuted,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = testButtonLabel,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
         }
     }
 }
