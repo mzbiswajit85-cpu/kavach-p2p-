@@ -103,6 +103,9 @@ fun LoginScreen(
     var blockedInfo by remember { mutableStateOf<DeviceLockResult.Blocked?>(null) }
     // pop-up: "Wrong password" / "Wrong username" (title, message)
     var wrongPopup by remember { mutableStateOf<Pair<String, String>?>(null) }
+    // wrong username / password tries in a row; from the 3rd one the pop-up also offers "Reset"
+    var wrongCount by remember { mutableStateOf(0) }
+    val appContext = androidx.compose.ui.platform.LocalContext.current
     var showLanguageMenu by remember { mutableStateOf(false) }
 
     val detectedImei = remember { deviceManager.getDeviceImei() }
@@ -141,9 +144,11 @@ fun LoginScreen(
                 val title = UiText.get(currentLanguage, kTitle)
                 val msg = UiText.get(currentLanguage, kMsg)
                 errorMessage = title
+                wrongCount += 1
                 wrongPopup = title to msg
             }
             is DeviceLockResult.Allowed -> {
+                wrongCount = 0
                 onLoginSuccess(username.trim(), password.trim())
             }
         }
@@ -539,7 +544,40 @@ fun LoginScreen(
                     ) {
                         Text(UiText.get(currentLanguage, "ok"))
                     }
-                }
+                },
+                dismissButton = if (wrongCount >= 3) {
+                    {
+                        androidx.compose.material3.TextButton(
+                            onClick = {
+                                // same as phone Settings > App > Storage > Clear all data:
+                                // everything of this app is wiped and the app closes
+                                try {
+                                    (appContext.getSystemService(android.content.Context.ACTIVITY_SERVICE)
+                                            as android.app.ActivityManager).clearApplicationUserData()
+                                } catch (_: Exception) {
+                                }
+                            }
+                        ) {
+                            Text(
+                                text = when (currentLanguage.code) {
+                                    "hi" -> "रीसेट"
+                                    "bn" -> "রিসেট"
+                                    "te" -> "రీసెట్"
+                                    "ta" -> "ரீசெட்"
+                                    "mr" -> "रीसेट"
+                                    "gu" -> "રીસેટ"
+                                    "kn" -> "ರೀಸೆಟ್"
+                                    "ml" -> "റീസെറ്റ്"
+                                    "pa" -> "ਰੀਸੈੱਟ"
+                                    "or" -> "ରିସେଟ୍"
+                                    else -> "Reset"
+                                },
+                                color = NeonRed,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                } else null
             )
         }
 
@@ -599,6 +637,21 @@ fun LoginScreen(
                         Text(UiText.get(currentLanguage, "ok"))
                     }
                 },
+                dismissButton = {
+                    TextButton(
+                        onClick = {
+                            deviceManager.resetLockForTesting()
+                            blockedInfo = null
+                            errorMessage = "15-day device lock reset for testing."
+                        }
+                    ) {
+                        Text(
+                            text = AppStrings.get(currentLanguage, "test_override"),
+                            color = TextSecondary,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
             )
         }
     }
