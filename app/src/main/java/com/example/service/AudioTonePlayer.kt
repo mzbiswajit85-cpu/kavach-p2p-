@@ -3,6 +3,9 @@ package com.example.service
 import android.app.NotificationManager
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
+import android.net.Uri
+import android.provider.Settings
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
@@ -25,6 +28,8 @@ class AudioTonePlayer(private val ctx: Context? = null) {
     private var ringingJob: Job? = null
     private var ringtonePlayer: MediaPlayer? = null
     private var vibrator: Vibrator? = null
+    // true while WE put the phone into "ringing" audio mode (so we only undo what we did)
+    private var ringModeSet = false
 
     /**
      * INCOMING call: plays the phone's normal ringtone on the RING volume (same loudness as a
@@ -35,7 +40,7 @@ class AudioTonePlayer(private val ctx: Context? = null) {
         stopRinging()
         val c = ctx
         if (c == null) {
-            startRinging()
+            startRinging(incoming = true)
             return
         }
         val am = c.getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -55,26 +60,69 @@ class AudioTonePlayer(private val ctx: Context? = null) {
         val playSound = mode == AudioManager.RINGER_MODE_NORMAL && dndAll
         val vibrate = mode != AudioManager.RINGER_MODE_SILENT && !dndBlocksAll
         if (playSound) {
+            // Put the phone's audio into the normal "phone is ringing" state first. This clears any
+            // leftover "in call / ear speaker" setting of an earlier call, so the ring always comes
+            // out of the LOUD speaker (like the phone's own dialer does).
             try {
-                val uri = RingtoneManager.getActualDefaultRingtoneUri(c, RingtoneManager.TYPE_RINGTONE)
-                    ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-                val mp = MediaPlayer()
-                mp.setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build()
-                )
-                mp.setDataSource(c, uri)
-                mp.isLooping = true
-                mp.prepare()
-                mp.start()
-                ringtonePlayer = mp
-            } catch (_: Exception) {
-                startRinging()
+                am.mode = AudioManager.MODE_RINGTONE
+                ringModeSet = true
+                if (Build.VERSION.SDK_INT < 31 && loudspeakerDevice(am) != null) {
+                    am.isSpeakerphoneOn = true
+                }
+            } catch (_: Exception) {}
+            // The ringtone the person chose in the phone's Sound settings. The first address
+            // ("content://settings/system/ringtone") can be played by every app even when the
+            // tone is a song downloaded from the internet; the other two are only back-ups.
+            val candidates = ArrayList<Uri>()
+            try { candidates.add(Settings.System.DEFAULT_RINGTONE_URI) } catch (_: Exception) {}
+            try {
+                RingtoneManager.getActualDefaultRingtoneUri(c, RingtoneManager.TYPE_RINGTONE)?.let { candidates.add(it) }
+            } catch (_: Exception) {}
+            try { candidates.add(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)) } catch (_: Exception) {}
+
+            var started = false
+            for (uri in candidates) {
+                var mp: MediaPlayer? = null
+                try {
+                    mp = MediaPlayer()
+                    mp.setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                    )
+                    mp.setDataSource(c, uri)
+                    mp.isLooping = true
+                    // always the LOUD speaker (never the small ear speaker) unless a headset is plugged in
+                    loudspeakerDevice(am)?.let {
+                        if (Build.VERSION.SDK_INT >= 28) mp.setPreferredDevice(it)
+                    }
+                    mp.prepare()
+                    mp.start()
+                    ringtonePlayer = mp
+                    started = true
+                    break
+                } catch (_: Exception) {
+                    try { mp?.release() } catch (_: Exception) {}
+                }
             }
+            if (!started) startRinging(incoming = true)
         }
         if (vibrate) startVibration(c)
+    }
+
+    /** The phone's loud speaker, or null when a headset / bluetooth / USB audio is connected. */
+    private fun loudspeakerDevice(am: AudioManager): AudioDeviceInfo? {
+        return try {
+            val outs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            val headsetTypes = setOf(
+                AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+                AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+                AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_USB_DEVICE
+            )
+            if (outs.any { it.type in headsetTypes }) null
+            else outs.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+        } catch (_: Exception) { null }
     }
 
     @Suppress("DEPRECATION")
@@ -99,7 +147,7 @@ class AudioTonePlayer(private val ctx: Context? = null) {
     /**
      * Plays a synthesized dual-tone frequency pulse (standard ringing tone 440Hz + 480Hz).
      */
-    fun startRinging() {
+    fun startRinging(incoming: Boolean = false) {
         stopRinging()
         ringingJob = scope.launch {
             val sampleRate = 16000
@@ -107,7 +155,12 @@ class AudioTonePlayer(private val ctx: Context? = null) {
             val track = AudioTrack.Builder()
                 .setAudioAttributes(
                     AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION_SIGNALLING)
+                        .setUsage(
+                            // the CALLER hears the ring-back in the ear speaker (like a normal call);
+                            // the person who is being called gets it on the loud speaker
+                            if (incoming) AudioAttributes.USAGE_NOTIFICATION_RINGTONE
+                            else AudioAttributes.USAGE_VOICE_COMMUNICATION_SIGNALLING
+                        )
                         .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                         .build()
                 )
@@ -123,6 +176,10 @@ class AudioTonePlayer(private val ctx: Context? = null) {
                 .build()
 
             try {
+                if (incoming && ctx != null) {
+                    val am = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                    loudspeakerDevice(am)?.let { track.setPreferredDevice(it) }
+                }
                 track.play()
                 val f1 = 440.0
                 val f2 = 480.0
@@ -170,6 +227,19 @@ class AudioTonePlayer(private val ctx: Context? = null) {
         } catch (_: Exception) {
         }
         ringtonePlayer = null
+        if (ringModeSet) {
+            ringModeSet = false
+            try {
+                val am = ctx?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                // only undo our own ringing mode; a call that already started keeps its own mode
+                if (am != null && am.mode == AudioManager.MODE_RINGTONE) {
+                    am.mode = AudioManager.MODE_NORMAL
+                    if (Build.VERSION.SDK_INT < 31) {
+                        am.isSpeakerphoneOn = false
+                    }
+                }
+            } catch (_: Exception) {}
+        }
         try {
             vibrator?.cancel()
         } catch (_: Exception) {
