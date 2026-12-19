@@ -219,7 +219,7 @@ fun DetectionsScreen(
                     testTag = "trigger_drop_test_btn",
                     onTestTrigger = {},
                     mode = dropMode,
-                    live = isModeLive(dropMode, busy),
+                    live = isModeLive(dropMode, isPaired, busy),
                     onModeChange = { p2pEngine.sensorsManager.setDropMode(it) },
                     currentLanguage = currentLanguage
                 )
@@ -238,7 +238,7 @@ fun DetectionsScreen(
                     testTag = "trigger_angry_tone_btn",
                     onTestTrigger = {},
                     mode = angryMode,
-                    live = isModeLive(angryMode, busy),
+                    live = isModeLive(angryMode, isPaired, busy),
                     onModeChange = { p2pEngine.sensorsManager.setAngryMode(it) },
                     currentLanguage = currentLanguage
                 )
@@ -257,7 +257,7 @@ fun DetectionsScreen(
                     testTag = "trigger_power_press_btn",
                     onTestTrigger = {},
                     mode = powerMode,
-                    live = isModeLive(powerMode, busy),
+                    live = isModeLive(powerMode, isPaired, busy),
                     onModeChange = { p2pEngine.sensorsManager.setPowerMode(it) },
                     currentLanguage = currentLanguage
                 )
@@ -322,11 +322,15 @@ fun DetectionsScreen(
 }
 
 
-/** Does this detection work right now? (busy = paired AND a call / chat / file transfer is running) */
-private fun isModeLive(mode: DetectionMode, busy: Boolean): Boolean = when (mode) {
+/**
+ * Does this detection work right now?
+ * Both ON choices wait for a successful pairing; TEMPORARY ON also waits for an audio / video call
+ * (busy = paired AND a call is running).
+ */
+private fun isModeLive(mode: DetectionMode, isPaired: Boolean, busy: Boolean): Boolean = when (mode) {
     DetectionMode.OFF -> false
-    DetectionMode.ALWAYS -> true
-    DetectionMode.TEMPORARY -> busy
+    DetectionMode.ALWAYS -> isPaired
+    DetectionMode.TEMPORARY -> isPaired && busy
 }
 
 @Composable
@@ -449,7 +453,8 @@ private fun DetectionCard(
                 text = when {
                     mode == DetectionMode.OFF -> UiText.get(currentLanguage, "detection_off")
                     live -> telemetryText
-                    else -> DetectionText.get(currentLanguage, "det_temp_idle")
+                    !isPaired -> DetectionText.get(currentLanguage, "det_wait_pair")
+                    else -> DetectionText.get(currentLanguage, "det_wait_call")
                 },
                 color = if (!live) TextMuted else if (armedFull) Color(0xFF0A7A3E) else Color(0xFF015FFC),
                 fontSize = 16.sp,
