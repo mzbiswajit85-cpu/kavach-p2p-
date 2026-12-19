@@ -53,7 +53,7 @@ object EngineHolder {
  * The notification now follows the real state by itself (it listens to the engine, so it also
  * updates while the app is in the background):
  *   waiting for the other phone / connected / calling / in call (running timer)
- * and has buttons:  [Disconnect]  and, during a call, [End call].
+ * and has buttons:  [Disconnect]  and, during a call, [Mute] [Loudspeaker] [End call].
  *
  * INCOMING call: a second, high-priority notification with a full-screen intent is shown, so the
  * call screen appears on top of the lock screen (ringtone plays from the engine). Buttons:
@@ -104,6 +104,11 @@ class CallKeepAliveService : Service() {
             }
             ACTION_SPEAKER -> {
                 EngineHolder.peek()?.toggleLoudspeaker()
+                return START_NOT_STICKY
+            }
+            ACTION_MUTE -> {
+                // microphone mute / unmute (audio AND video calls)
+                EngineHolder.peek()?.toggleMicMute()
                 return START_NOT_STICKY
             }
             ACTION_END_CALL -> {
@@ -221,8 +226,28 @@ class CallKeepAliveService : Service() {
             com.example.R.id.n_speaker,
             if (inCall && !video) View.VISIBLE else View.GONE
         )
+        // Mute button (audio AND video calls): white with a blue microphone = mic on,
+        // blue-violet with a white "mic off" icon = muted
+        val muted = e?.isMicMuted?.value == true
+        rv.setImageViewResource(
+            com.example.R.id.n_mute,
+            if (muted) com.example.R.drawable.ic_notif_mic_off else com.example.R.drawable.ic_notif_mic
+        )
+        rv.setInt(
+            com.example.R.id.n_mute, "setBackgroundResource",
+            if (muted) com.example.R.drawable.notif_btn_green else com.example.R.drawable.notif_btn_gray
+        )
+        rv.setInt(
+            com.example.R.id.n_mute, "setColorFilter",
+            if (muted) 0xFFFFFFFF.toInt() else 0xFF015FFC.toInt()
+        )
+        rv.setViewVisibility(
+            com.example.R.id.n_mute,
+            if (call == CallStatus.CONNECTED) View.VISIBLE else View.GONE
+        )
         rv.setViewVisibility(com.example.R.id.n_end, if (inCall) View.VISIBLE else View.GONE)
         rv.setTextViewText(com.example.R.id.n_disconnect, tr(NotifText.DISCONNECT))
+        rv.setOnClickPendingIntent(com.example.R.id.n_mute, serviceIntent(6, ACTION_MUTE))
         rv.setOnClickPendingIntent(com.example.R.id.n_speaker, serviceIntent(5, ACTION_SPEAKER))
         rv.setOnClickPendingIntent(com.example.R.id.n_end, serviceIntent(2, ACTION_END_CALL))
         rv.setOnClickPendingIntent(com.example.R.id.n_disconnect, serviceIntent(1, ACTION_DISCONNECT))
@@ -300,7 +325,10 @@ class CallKeepAliveService : Service() {
         if (stateJob?.isActive == true) return
         val e = EngineHolder.get(applicationContext)
         stateJob = svcScope.launch {
-            combine(e.connectionStatus, e.callStatus, e.callType, e.peerUsername, e.isLoudspeaker) { c, s, t, _, _ -> Triple(c, s, t) }
+            combine(
+                combine(e.connectionStatus, e.callStatus, e.callType, e.peerUsername, e.isLoudspeaker) { c, s, t, _, _ -> Triple(c, s, t) },
+                e.isMicMuted   // the mute button must follow the mute state
+            ) { state, _ -> state }
                 .collect { (_, status, _) ->
                     val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                     try {
@@ -366,6 +394,7 @@ class CallKeepAliveService : Service() {
         private const val ACTION_DISCONNECT = "com.example.action.DISCONNECT"
         private const val ACTION_END_CALL = "com.example.action.END_CALL"
         private const val ACTION_SPEAKER = "com.example.action.SPEAKER"
+        private const val ACTION_MUTE = "com.example.action.MUTE"
 
         fun start(ctx: Context) {
             try {
