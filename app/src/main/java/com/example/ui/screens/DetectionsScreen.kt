@@ -12,11 +12,13 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -532,9 +534,12 @@ private fun ModeSelector(
     )
     val frameColor = Color(0xFFB9C7E8)
     val frame = RoundedCornerShape(12.dp)
+    // The height follows the text (big phone font, long words of other languages): the three
+    // buttons always have the same height and the words are never cut.
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .height(IntrinsicSize.Min)
             .clip(frame)
             .border(1.dp, frameColor, frame)
     ) {
@@ -543,9 +548,11 @@ private fun ModeSelector(
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .height(52.dp)
+                    .fillMaxHeight()
+                    .heightIn(min = 52.dp)
                     .background(if (selected) Color(0xFF015FFC) else Color(0xFFF4F7FE))
                     .clickable { onSelect(item.first) }
+                    .padding(horizontal = 4.dp, vertical = 8.dp)
                     .testTag("${testTagPrefix}_$index"),
                 contentAlignment = Alignment.Center
             ) {
@@ -555,16 +562,14 @@ private fun ModeSelector(
                         color = if (selected) Color.White else TextPrimary,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
-                        textAlign = TextAlign.Center,
-                        maxLines = 1
+                        textAlign = TextAlign.Center
                     )
                     Text(
                         text = item.third,
                         color = if (selected) Color.White else TextPrimary,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
-                        textAlign = TextAlign.Center,
-                        maxLines = 1
+                        textAlign = TextAlign.Center
                     )
                 }
             }
@@ -572,7 +577,7 @@ private fun ModeSelector(
                 Box(
                     modifier = Modifier
                         .width(1.dp)
-                        .height(52.dp)
+                        .fillMaxHeight()
                         .background(frameColor)
                 )
             }
