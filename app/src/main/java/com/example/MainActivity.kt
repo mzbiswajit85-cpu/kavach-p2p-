@@ -263,10 +263,11 @@ fun KavachApp(
     // DETECTION ON THIS PHONE (drop / angry tone / power button):
     // the engine plays the alarm, ends the call and warns the other phone.
     // Then we cut the PAIRING completely and go back to the login screen.
+    // (Also while still WAITING for the other phone: that only happens for "PERMANENT ON".)
     LaunchedEffect(Unit) {
         p2pEngine.sensorsManager.detectionEvents.collect {
             if (isLoggedIn && p2pEngine.forceLoginOnDisconnect.value &&
-                p2pEngine.connectionStatus.value == P2pConnectionStatus.PAIRED_UNLOCKED
+                p2pEngine.connectionStatus.value != P2pConnectionStatus.UNPAIRED_LOCKED
             ) {
                 delay(1200)   // give the warning message time to reach the other phone
                 p2pEngine.disconnectSession()
