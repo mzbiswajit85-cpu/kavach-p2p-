@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import com.example.model.DetectionText
 import com.example.model.ExtraText
 
 import androidx.compose.ui.graphics.Brush
@@ -7,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,6 +31,7 @@ import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.ReportProblem
 import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Vibration
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -38,11 +41,14 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -50,6 +56,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.AppStrings
@@ -57,6 +64,7 @@ import com.example.model.UiText
 import com.example.model.DetectionTriggerType
 import com.example.model.IndianLanguage
 import com.example.model.P2pConnectionStatus
+import com.example.service.DetectionMode
 import com.example.service.P2pEngine
 import com.example.ui.theme.PageBrush
 import com.example.ui.theme.ToneCyan
@@ -84,11 +92,13 @@ fun DetectionsScreen(
     val currentAcc by p2pEngine.sensorsManager.currentAcceleration.collectAsState()
     val currentDb by p2pEngine.sensorsManager.currentDecibel.collectAsState()
     val detectionLogs by p2pEngine.detectionLogs.collectAsState()
-    val dropOn by p2pEngine.sensorsManager.dropEnabled.collectAsState()
-    val angryOn by p2pEngine.sensorsManager.angryEnabled.collectAsState()
-    val powerOn by p2pEngine.sensorsManager.powerEnabled.collectAsState()
+    val dropMode by p2pEngine.sensorsManager.dropMode.collectAsState()
+    val angryMode by p2pEngine.sensorsManager.angryMode.collectAsState()
+    val powerMode by p2pEngine.sensorsManager.powerMode.collectAsState()
+    val busy by p2pEngine.sensorsManager.busyNow.collectAsState()
     val forceLogin by p2pEngine.forceLoginOnDisconnect.collectAsState()
     val bn = currentLanguage.code == "bn"
+    val armedCount = listOf(dropMode, angryMode, powerMode).count { it != DetectionMode.OFF }
 
     Column(
         modifier = Modifier
@@ -133,7 +143,10 @@ fun DetectionsScreen(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = if (isPaired) UiText.get(currentLanguage, "sensors_armed") else UiText.get(currentLanguage, "sensors_locked"),
+                        text = if (isPaired) {
+                            if (armedCount == 0) DetectionText.get(currentLanguage, "armed_none")
+                            else DetectionText.get(currentLanguage, "armed_n").replace("{n}", armedCount.toString())
+                        } else UiText.get(currentLanguage, "sensors_locked"),
                         color = if (isPaired) Color(0xFF1F5E43) else TextSecondary,
                         fontSize = 12.sp
                     )
@@ -203,8 +216,9 @@ fun DetectionsScreen(
                     testButtonLabel = AppStrings.get(currentLanguage, "test_drop"),
                     testTag = "trigger_drop_test_btn",
                     onTestTrigger = {},
-                    isOn = dropOn,
-                    onToggle = { p2pEngine.sensorsManager.setDropEnabled(it) },
+                    mode = dropMode,
+                    live = isModeLive(dropMode, busy),
+                    onModeChange = { p2pEngine.sensorsManager.setDropMode(it) },
                     currentLanguage = currentLanguage
                 )
             }
@@ -221,8 +235,9 @@ fun DetectionsScreen(
                     testButtonLabel = AppStrings.get(currentLanguage, "test_angry"),
                     testTag = "trigger_angry_tone_btn",
                     onTestTrigger = {},
-                    isOn = angryOn,
-                    onToggle = { p2pEngine.sensorsManager.setAngryEnabled(it) },
+                    mode = angryMode,
+                    live = isModeLive(angryMode, busy),
+                    onModeChange = { p2pEngine.sensorsManager.setAngryMode(it) },
                     currentLanguage = currentLanguage
                 )
             }
@@ -239,8 +254,9 @@ fun DetectionsScreen(
                     testButtonLabel = AppStrings.get(currentLanguage, "test_power"),
                     testTag = "trigger_power_press_btn",
                     onTestTrigger = {},
-                    isOn = powerOn,
-                    onToggle = { p2pEngine.sensorsManager.setPowerEnabled(it) },
+                    mode = powerMode,
+                    live = isModeLive(powerMode, busy),
+                    onModeChange = { p2pEngine.sensorsManager.setPowerMode(it) },
                     currentLanguage = currentLanguage
                 )
             }
@@ -303,6 +319,14 @@ fun DetectionsScreen(
     }
 }
 
+
+/** Does this detection work right now? (busy = paired AND a call / chat / file transfer is running) */
+private fun isModeLive(mode: DetectionMode, busy: Boolean): Boolean = when (mode) {
+    DetectionMode.OFF -> false
+    DetectionMode.ALWAYS -> true
+    DetectionMode.TEMPORARY -> busy
+}
+
 @Composable
 private fun DetectionCard(
     title: String,
@@ -314,10 +338,41 @@ private fun DetectionCard(
     testButtonLabel: String,
     testTag: String,
     onTestTrigger: () -> Unit,
-    isOn: Boolean,
-    onToggle: (Boolean) -> Unit,
+    mode: DetectionMode,
+    live: Boolean,
+    onModeChange: (DetectionMode) -> Unit,
     currentLanguage: IndianLanguage
 ) {
+    // small pop-up that explains what the chosen mode means
+    var infoMode by remember { mutableStateOf<DetectionMode?>(null) }
+    infoMode?.let { m ->
+        AlertDialog(
+            onDismissRequest = { infoMode = null },
+            title = {
+                Text(
+                    text = DetectionText.get(
+                        currentLanguage,
+                        if (m == DetectionMode.TEMPORARY) "mode_temp_title" else "mode_perm_title"
+                    ),
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = DetectionText.get(
+                        currentLanguage,
+                        if (m == DetectionMode.TEMPORARY) "mode_temp_msg" else "mode_perm_msg"
+                    )
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { infoMode = null }) {
+                    Text(text = DetectionText.get(currentLanguage, "ok"))
+                }
+            }
+        )
+    }
+
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(22.dp),
@@ -340,7 +395,7 @@ private fun DetectionCard(
                     Icon(
                         imageVector = icon,
                         contentDescription = title,
-                        tint = if (isPaired) Color(0xFF015FFC) else TextMuted,
+                        tint = if (live) Color(0xFF015FFC) else TextMuted,
                         modifier = Modifier.size(28.dp)
                     )
                 }
@@ -359,36 +414,42 @@ private fun DetectionCard(
                         lineHeight = 17.sp
                     )
                 }
-                Spacer(modifier = Modifier.width(8.dp))
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Switch(
-                        checked = isOn,
-                        onCheckedChange = onToggle,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.White,
-                            checkedTrackColor = Color(0xFF3B3BF5),
-                            uncheckedThumbColor = Color.White,
-                            uncheckedTrackColor = Color(0xFFC9CDDD)
-                        )
+                if (!isPaired && !live) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Icon(
+                        imageVector = Icons.Default.Lock,
+                        contentDescription = "Locked",
+                        tint = TextMuted,
+                        modifier = Modifier.size(16.dp)
                     )
-                    if (!isPaired) {
-                        Icon(
-                            imageVector = Icons.Default.Lock,
-                            contentDescription = "Locked",
-                            tint = TextMuted,
-                            modifier = Modifier.size(14.dp)
-                        )
-                    }
                 }
             }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // The 3 buttons: PERMANENT OFF (default) | TEMPORARY ON | PERMANENT ON
+            ModeSelector(
+                mode = mode,
+                currentLanguage = currentLanguage,
+                testTagPrefix = "${testTag}_mode",
+                onSelect = { picked ->
+                    onModeChange(picked)
+                    // a short message explains the two ON choices
+                    if (picked != DetectionMode.OFF) infoMode = picked
+                }
+            )
 
             Spacer(modifier = Modifier.height(14.dp))
 
             // Real-time telemetry: monospace line + blue-violet gradient bar (green when fully armed)
             val armedFull = progressValue >= 1f
             Text(
-                text = if (isOn) telemetryText else UiText.get(currentLanguage, "detection_off"),
-                color = if (!isPaired) TextMuted else if (armedFull) Color(0xFF0A7A3E) else Color(0xFF015FFC),
+                text = when {
+                    mode == DetectionMode.OFF -> UiText.get(currentLanguage, "detection_off")
+                    live -> telemetryText
+                    else -> DetectionText.get(currentLanguage, "det_temp_idle")
+                },
+                color = if (!live) TextMuted else if (armedFull) Color(0xFF0A7A3E) else Color(0xFF015FFC),
                 fontSize = 16.sp,
                 fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.Bold
@@ -403,10 +464,10 @@ private fun DetectionCard(
             ) {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(if (isPaired) progressValue.coerceIn(0.02f, 1f) else 0.02f)
+                        .fillMaxWidth(if (live) progressValue.coerceIn(0.02f, 1f) else 0.02f)
                         .fillMaxHeight()
                         .background(
-                            if (armedFull) Brush.horizontalGradient(listOf(Color(0xFF0FA968), Color(0xFF087F43)))
+                            if (armedFull && live) Brush.horizontalGradient(listOf(Color(0xFF0FA968), Color(0xFF087F43)))
                             else Brush.horizontalGradient(listOf(Color(0xFF015FFC), Color(0xFF8B22FC), Color(0xFFC9B5F5)))
                         )
                 )
@@ -418,7 +479,7 @@ private fun DetectionCard(
             // Red "Simulate ..." label: shown for the look only, tapping it does nothing
             Button(
                 onClick = {},
-                enabled = isPaired && isOn,
+                enabled = live,
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = Color(0xFFFDE8EE),
@@ -428,7 +489,7 @@ private fun DetectionCard(
                 ),
                 border = androidx.compose.foundation.BorderStroke(
                     1.dp,
-                    if (isPaired) Color(0xFFF2A9B8) else Color.Transparent
+                    if (live) Color(0xFFF2A9B8) else Color.Transparent
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -438,7 +499,7 @@ private fun DetectionCard(
                 Icon(
                     imageVector = Icons.Default.ReportProblem,
                     contentDescription = null,
-                    tint = if (isPaired) Color(0xFFDC2626) else TextMuted,
+                    tint = if (live) Color(0xFFDC2626) else TextMuted,
                     modifier = Modifier.size(20.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
@@ -446,6 +507,73 @@ private fun DetectionCard(
                     text = testButtonLabel,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold
+                )
+            }
+        }
+    }
+}
+
+/** Three equal buttons in one rounded frame: PERMANENT OFF | TEMPORARY ON | PERMANENT ON */
+@Composable
+private fun ModeSelector(
+    mode: DetectionMode,
+    currentLanguage: IndianLanguage,
+    testTagPrefix: String,
+    onSelect: (DetectionMode) -> Unit
+) {
+    val perm = DetectionText.get(currentLanguage, "mode_perm")
+    val temp = DetectionText.get(currentLanguage, "mode_temp")
+    val on = DetectionText.get(currentLanguage, "mode_on")
+    val off = DetectionText.get(currentLanguage, "mode_off")
+    val items = listOf(
+        Triple(DetectionMode.OFF, perm, off),
+        Triple(DetectionMode.TEMPORARY, temp, on),
+        Triple(DetectionMode.ALWAYS, perm, on)
+    )
+    val frameColor = Color(0xFFB9C7E8)
+    val frame = RoundedCornerShape(12.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(frame)
+            .border(1.dp, frameColor, frame)
+    ) {
+        items.forEachIndexed { index, item ->
+            val selected = item.first == mode
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(52.dp)
+                    .background(if (selected) Color(0xFF015FFC) else Color(0xFFF4F7FE))
+                    .clickable { onSelect(item.first) }
+                    .testTag("${testTagPrefix}_$index"),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = item.second,
+                        color = if (selected) Color.White else TextPrimary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = item.third,
+                        color = if (selected) Color.White else TextPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1
+                    )
+                }
+            }
+            if (index < items.lastIndex) {
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .height(52.dp)
+                        .background(frameColor)
                 )
             }
         }
