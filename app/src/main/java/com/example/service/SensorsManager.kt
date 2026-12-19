@@ -16,8 +16,10 @@ import android.provider.Settings
 import org.tensorflow.lite.Interpreter
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import com.example.model.CallStatus
 import com.example.model.DetectionLog
 import com.example.model.DetectionTriggerType
+import com.example.model.P2pConnectionStatus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -32,6 +34,24 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.log10
 import kotlin.math.sqrt
+
+/**
+ * How ONE detection behaves. Every detection starts as OFF (first install) and the choice is saved.
+ *  OFF       = PERMANENT OFF: never works (not while pairing, not in a call, not in chat).
+ *  TEMPORARY = TEMPORARY ON: works ONLY after pairing, while an audio/video call is running or
+ *              chat / media data (messages, files) is being exchanged.
+ *  ALWAYS    = PERMANENT ON: always works, also while waiting for the pairing.
+ */
+enum class DetectionMode {
+    OFF,
+    TEMPORARY,
+    ALWAYS;
+
+    companion object {
+        fun fromName(name: String?): DetectionMode =
+            entries.firstOrNull { it.name == name } ?: OFF
+    }
+}
 
 class SensorsManager(private val context: Context) : SensorEventListener {
     private val scope = CoroutineScope(Dispatchers.Default)
@@ -52,15 +72,23 @@ class SensorsManager(private val context: Context) : SensorEventListener {
     private val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
     private val accelerometer = sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
 
-    // ON/OFF switches (saved on the phone)
+    // The 3-way choice of every detection (saved on the phone). New keys, so the old ON/OFF
+    // values of earlier versions are ignored and every detection starts as PERMANENT OFF.
     private val prefs = context.getSharedPreferences("kavach_detection", Context.MODE_PRIVATE)
-    private val _dropEnabled = MutableStateFlow(prefs.getBoolean("drop", true))
-    val dropEnabled: StateFlow<Boolean> = _dropEnabled.asStateFlow()
-    private val _angryEnabled = MutableStateFlow(prefs.getBoolean("angry", true))
-    val angryEnabled: StateFlow<Boolean> = _angryEnabled.asStateFlow()
-    private val _powerEnabled = MutableStateFlow(prefs.getBoolean("power", true))
-    val powerEnabled: StateFlow<Boolean> = _powerEnabled.asStateFlow()
+    private val _dropMode = MutableStateFlow(DetectionMode.fromName(prefs.getString("drop_mode", null)))
+    val dropMode: StateFlow<DetectionMode> = _dropMode.asStateFlow()
+    private val _angryMode = MutableStateFlow(DetectionMode.fromName(prefs.getString("angry_mode", null)))
+    val angryMode: StateFlow<DetectionMode> = _angryMode.asStateFlow()
+    private val _powerMode = MutableStateFlow(DetectionMode.fromName(prefs.getString("power_mode", null)))
+    val powerMode: StateFlow<DetectionMode> = _powerMode.asStateFlow()
     private var sensorsRunning = false
+
+    // true = paired AND (a call is running OR chat / media data is being exchanged).
+    // This is what "TEMPORARY ON" waits for. Refreshed every second while the sensors run.
+    private val _busyNow = MutableStateFlow(false)
+    val busyNow: StateFlow<Boolean> = _busyNow.asStateFlow()
+    @Volatile private var lastDataAt = 0L
+    private var monitorJob: Job? = null
 
     // Last time the user touched the screen / screen turned on (used to tell a deliberate
     // power-button press from the automatic screen timeout)
@@ -72,22 +100,79 @@ class SensorsManager(private val context: Context) : SensorEventListener {
     @Volatile var isIncomingRinging: () -> Boolean = { false }
     @Volatile var onSilenceRingtone: () -> Unit = {}
 
-    fun setDropEnabled(on: Boolean) {
-        _dropEnabled.value = on
-        prefs.edit().putBoolean("drop", on).apply()
+    fun setDropMode(mode: DetectionMode) {
+        _dropMode.value = mode
+        prefs.edit().putString("drop_mode", mode.name).apply()
     }
 
-    fun setAngryEnabled(on: Boolean) {
-        _angryEnabled.value = on
-        prefs.edit().putBoolean("angry", on).apply()
-        if (sensorsRunning) {
-            if (on) startAngryToneMonitor() else stopAngryToneMonitor()
+    fun setAngryMode(mode: DetectionMode) {
+        _angryMode.value = mode
+        prefs.edit().putString("angry_mode", mode.name).apply()
+        syncAngryMonitor()
+    }
+
+    fun setPowerMode(mode: DetectionMode) {
+        _powerMode.value = mode
+        prefs.edit().putString("power_mode", mode.name).apply()
+    }
+
+    // ---- Is this detection allowed to work RIGHT NOW?
+    private fun isPairedNow(): Boolean =
+        EngineHolder.peek()?.connectionStatus?.value == P2pConnectionStatus.PAIRED_UNLOCKED
+
+    private fun isModeActive(mode: DetectionMode): Boolean = when (mode) {
+        DetectionMode.OFF -> false
+        DetectionMode.ALWAYS -> true
+        DetectionMode.TEMPORARY -> refreshBusy()
+    }
+
+    /** paired + (call running, or a file moving, or a chat message in the last minute) */
+    private fun refreshBusy(): Boolean {
+        val engine = EngineHolder.peek()
+        val busy = if (engine == null ||
+            engine.connectionStatus.value != P2pConnectionStatus.PAIRED_UNLOCKED
+        ) {
+            false
+        } else {
+            val now = System.currentTimeMillis()
+            val cs = engine.callStatus.value
+            val callOn = cs == CallStatus.CONNECTED ||
+                cs == CallStatus.RINGING_OUTGOING ||
+                cs == CallStatus.RINGING_INCOMING
+            // a file is being sent / received right now
+            if (engine.activeTransferProgress.value != null) lastDataAt = now
+            // newest real chat message (the app's own "SYSTEM" notes do not count)
+            val lastMsg = engine.messages.value.lastOrNull { it.sender != "SYSTEM" }?.timestamp ?: 0L
+            if (lastMsg > lastDataAt) lastDataAt = lastMsg
+            callOn || (now - lastDataAt) < DATA_WINDOW_MS
+        }
+        _busyNow.value = busy
+        return busy
+    }
+
+    private fun startMonitor() {
+        if (monitorJob != null) return
+        monitorJob = scope.launch {
+            while (isActive) {
+                refreshBusy()
+                syncAngryMonitor()
+                delay(1000)
+            }
         }
     }
 
-    fun setPowerEnabled(on: Boolean) {
-        _powerEnabled.value = on
-        prefs.edit().putBoolean("power", on).apply()
+    private fun stopMonitor() {
+        monitorJob?.cancel()
+        monitorJob = null
+        _busyNow.value = false
+    }
+
+    /** The microphone listens only while the angry-tone detection is allowed to work. */
+    @Synchronized
+    private fun syncAngryMonitor() {
+        if (!sensorsRunning) return
+        if (isModeActive(_angryMode.value)) startAngryToneMonitor()
+        else if (audioRecordJob != null) stopAngryToneMonitor()
     }
 
     // ---- Drop detection state: free-fall -> impact -> phone lies (almost) still afterwards
@@ -100,8 +185,10 @@ class SensorsManager(private val context: Context) : SensorEventListener {
     private var audioRecordJob: Job? = null
     private var screenOffReceiver: BroadcastReceiver? = null
 
+    @Synchronized
     fun startSensors() {
         sensorsRunning = true
+        lastDataAt = 0L
         // 1. Accelerometer for drop detection
         accelerometer?.let {
             sensorManager?.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
@@ -111,10 +198,12 @@ class SensorsManager(private val context: Context) : SensorEventListener {
         lastInteractionAt = System.currentTimeMillis()
         registerScreenOffReceiver()
 
-        // 3. Audio level monitor for angry tone (only if switched ON)
-        if (_angryEnabled.value) startAngryToneMonitor()
+        // 3. Every second: refresh "busy" and switch the microphone monitor (angry tone) on / off
+        //    according to its mode. The first round runs at once.
+        startMonitor()
     }
 
+    @Synchronized
     fun stopSensors() {
         sensorsRunning = false
         try {
@@ -122,6 +211,7 @@ class SensorsManager(private val context: Context) : SensorEventListener {
         } catch (_: Exception) {}
 
         unregisterScreenOffReceiver()
+        stopMonitor()
         stopAngryToneMonitor()
     }
 
@@ -365,18 +455,21 @@ class SensorsManager(private val context: Context) : SensorEventListener {
     }
 
     fun triggerDetection(type: DetectionTriggerType, description: String, value: String) {
-        val allowed = when (type) {
-            DetectionTriggerType.MOBILE_DROP -> _dropEnabled.value
-            DetectionTriggerType.ANGRY_TONE -> _angryEnabled.value
-            DetectionTriggerType.POWER_BUTTON_PRESS -> _powerEnabled.value
-            else -> true
+        val mode = when (type) {
+            DetectionTriggerType.MOBILE_DROP -> _dropMode.value
+            DetectionTriggerType.ANGRY_TONE -> _angryMode.value
+            DetectionTriggerType.POWER_BUTTON_PRESS -> _powerMode.value
         }
-        if (!allowed) return
+        if (!isModeActive(mode)) return
+        // Still waiting for the other phone (only PERMANENT ON can get here): the engine ignores
+        // detections in this state, so the alarm sound is played from here.
+        if (!isPairedNow()) EngineHolder.peek()?.audioTonePlayer?.playEmergencyAlarm()
         val log = DetectionLog(type = type, description = description, value = value)
         _detectionEvents.tryEmit(log)
     }
 
     companion object {
+        private const val DATA_WINDOW_MS = 60_000L         // chat counts as "running" for 1 minute after the last message / file
         private const val DROP_IMPACT_MS2 = 25.0f          // impact after free-fall (m/s²)
         private const val YAMNET_WINDOW = 15600            // 0.975 s at 16 kHz
         private const val SHOUT_SCORE = 0.45f              // 0..1, how sure the AI must be
