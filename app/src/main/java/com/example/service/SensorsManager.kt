@@ -37,10 +37,11 @@ import kotlin.math.sqrt
 
 /**
  * How ONE detection behaves. Every detection starts as OFF (first install) and the choice is saved.
- *  OFF       = PERMANENT OFF: never works (not while pairing, not in a call, not in chat).
- *  TEMPORARY = TEMPORARY ON: works ONLY after pairing, while an audio/video call is running or
- *              chat / media data (messages, files) is being exchanged.
- *  ALWAYS    = PERMANENT ON: always works, also while waiting for the pairing.
+ * Both ON choices first WAIT until the pairing is successful (nothing works before that).
+ *  OFF       = PERMANENT OFF: never works.
+ *  TEMPORARY = TEMPORARY ON: after pairing, works ONLY while an audio / video call is running.
+ *              (chat messages and file transfers do not count any more)
+ *  ALWAYS    = PERMANENT ON: after pairing, works all the time (in a call or not).
  */
 enum class DetectionMode {
     OFF,
@@ -83,11 +84,10 @@ class SensorsManager(private val context: Context) : SensorEventListener {
     val powerMode: StateFlow<DetectionMode> = _powerMode.asStateFlow()
     private var sensorsRunning = false
 
-    // true = paired AND (a call is running OR chat / media data is being exchanged).
+    // true = paired AND an audio / video call is running (ringing or talking).
     // This is what "TEMPORARY ON" waits for. Refreshed every second while the sensors run.
     private val _busyNow = MutableStateFlow(false)
     val busyNow: StateFlow<Boolean> = _busyNow.asStateFlow()
-    @Volatile private var lastDataAt = 0L
     private var monitorJob: Job? = null
 
     // Last time the user touched the screen / screen turned on (used to tell a deliberate
@@ -120,13 +120,15 @@ class SensorsManager(private val context: Context) : SensorEventListener {
     private fun isPairedNow(): Boolean =
         EngineHolder.peek()?.connectionStatus?.value == P2pConnectionStatus.PAIRED_UNLOCKED
 
+    // PERMANENT ON  = works as soon as the pairing is successful.
+    // TEMPORARY ON  = works after pairing, but only while an audio / video call is running.
     private fun isModeActive(mode: DetectionMode): Boolean = when (mode) {
         DetectionMode.OFF -> false
-        DetectionMode.ALWAYS -> true
+        DetectionMode.ALWAYS -> isPairedNow()
         DetectionMode.TEMPORARY -> refreshBusy()
     }
 
-    /** paired + (call running, or a file moving, or a chat message in the last minute) */
+    /** paired + an audio / video call is running */
     private fun refreshBusy(): Boolean {
         val engine = EngineHolder.peek()
         val busy = if (engine == null ||
@@ -134,17 +136,10 @@ class SensorsManager(private val context: Context) : SensorEventListener {
         ) {
             false
         } else {
-            val now = System.currentTimeMillis()
             val cs = engine.callStatus.value
-            val callOn = cs == CallStatus.CONNECTED ||
+            cs == CallStatus.CONNECTED ||
                 cs == CallStatus.RINGING_OUTGOING ||
                 cs == CallStatus.RINGING_INCOMING
-            // a file is being sent / received right now
-            if (engine.activeTransferProgress.value != null) lastDataAt = now
-            // newest real chat message (the app's own "SYSTEM" notes do not count)
-            val lastMsg = engine.messages.value.lastOrNull { it.sender != "SYSTEM" }?.timestamp ?: 0L
-            if (lastMsg > lastDataAt) lastDataAt = lastMsg
-            callOn || (now - lastDataAt) < DATA_WINDOW_MS
         }
         _busyNow.value = busy
         return busy
@@ -188,7 +183,6 @@ class SensorsManager(private val context: Context) : SensorEventListener {
     @Synchronized
     fun startSensors() {
         sensorsRunning = true
-        lastDataAt = 0L
         // 1. Accelerometer for drop detection
         accelerometer?.let {
             sensorManager?.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
@@ -461,15 +455,11 @@ class SensorsManager(private val context: Context) : SensorEventListener {
             DetectionTriggerType.POWER_BUTTON_PRESS -> _powerMode.value
         }
         if (!isModeActive(mode)) return
-        // Still waiting for the other phone (only PERMANENT ON can get here): the engine ignores
-        // detections in this state, so the alarm sound is played from here.
-        if (!isPairedNow()) EngineHolder.peek()?.audioTonePlayer?.playEmergencyAlarm()
         val log = DetectionLog(type = type, description = description, value = value)
         _detectionEvents.tryEmit(log)
     }
 
     companion object {
-        private const val DATA_WINDOW_MS = 60_000L         // chat counts as "running" for 1 minute after the last message / file
         private const val DROP_IMPACT_MS2 = 25.0f          // impact after free-fall (m/s²)
         private const val YAMNET_WINDOW = 15600            // 0.975 s at 16 kHz
         private const val SHOUT_SCORE = 0.45f              // 0..1, how sure the AI must be
