@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import com.example.model.DetectionText
 import com.example.model.ExtraText
 
 import androidx.compose.ui.graphics.Brush
@@ -143,8 +144,8 @@ fun DetectionsScreen(
                     )
                     Text(
                         text = if (isPaired) {
-                            if (armedCount == 0) ExtraText.get(currentLanguage, "armed_none")
-                            else ExtraText.get(currentLanguage, "armed_n").replace("{n}", armedCount.toString())
+                            if (armedCount == 0) DetectionText.get(currentLanguage, "armed_none")
+                            else DetectionText.get(currentLanguage, "armed_n").replace("{n}", armedCount.toString())
                         } else UiText.get(currentLanguage, "sensors_locked"),
                         color = if (isPaired) Color(0xFF1F5E43) else TextSecondary,
                         fontSize = 12.sp
@@ -349,7 +350,7 @@ private fun DetectionCard(
             onDismissRequest = { infoMode = null },
             title = {
                 Text(
-                    text = ExtraText.get(
+                    text = DetectionText.get(
                         currentLanguage,
                         if (m == DetectionMode.TEMPORARY) "mode_temp_title" else "mode_perm_title"
                     ),
@@ -358,7 +359,7 @@ private fun DetectionCard(
             },
             text = {
                 Text(
-                    text = ExtraText.get(
+                    text = DetectionText.get(
                         currentLanguage,
                         if (m == DetectionMode.TEMPORARY) "mode_temp_msg" else "mode_perm_msg"
                     )
@@ -366,7 +367,7 @@ private fun DetectionCard(
             },
             confirmButton = {
                 TextButton(onClick = { infoMode = null }) {
-                    Text(text = ExtraText.get(currentLanguage, "ok"))
+                    Text(text = DetectionText.get(currentLanguage, "ok"))
                 }
             }
         )
@@ -446,7 +447,7 @@ private fun DetectionCard(
                 text = when {
                     mode == DetectionMode.OFF -> UiText.get(currentLanguage, "detection_off")
                     live -> telemetryText
-                    else -> ExtraText.get(currentLanguage, "det_temp_idle")
+                    else -> DetectionText.get(currentLanguage, "det_temp_idle")
                 },
                 color = if (!live) TextMuted else if (armedFull) Color(0xFF0A7A3E) else Color(0xFF015FFC),
                 fontSize = 16.sp,
@@ -520,10 +521,10 @@ private fun ModeSelector(
     testTagPrefix: String,
     onSelect: (DetectionMode) -> Unit
 ) {
-    val perm = ExtraText.get(currentLanguage, "mode_perm")
-    val temp = ExtraText.get(currentLanguage, "mode_temp")
-    val on = ExtraText.get(currentLanguage, "mode_on")
-    val off = ExtraText.get(currentLanguage, "mode_off")
+    val perm = DetectionText.get(currentLanguage, "mode_perm")
+    val temp = DetectionText.get(currentLanguage, "mode_temp")
+    val on = DetectionText.get(currentLanguage, "mode_on")
+    val off = DetectionText.get(currentLanguage, "mode_off")
     val items = listOf(
         Triple(DetectionMode.OFF, perm, off),
         Triple(DetectionMode.TEMPORARY, temp, on),
