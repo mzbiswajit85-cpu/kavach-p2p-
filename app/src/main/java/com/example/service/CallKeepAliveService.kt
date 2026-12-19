@@ -10,6 +10,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
@@ -69,6 +71,23 @@ class CallKeepAliveService : Service() {
     private var stateJob: Job? = null
     private var foregroundStarted = false
     private var ringWake: PowerManager.WakeLock? = null
+
+    // The Kavach shield picture (res/drawable/ic_notif_shield.png) for the permanent notification.
+    // Looked up by NAME on purpose: if the picture is missing the notification just has no big icon.
+    private val shieldBitmap: Bitmap? by lazy {
+        try {
+            val id = resources.getIdentifier("ic_notif_shield", "drawable", packageName)
+            if (id != 0) BitmapFactory.decodeResource(resources, id) else null
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    /** Small status-bar icon: the shield. (Falls back to the old phone icon if the file is missing.) */
+    private fun shieldSmallIcon(): Int {
+        val id = resources.getIdentifier("ic_stat_shield", "drawable", packageName)
+        return if (id != 0) id else android.R.drawable.stat_sys_phone_call
+    }
 
     /** Lights the screen when a call comes in (also when the full-screen permission is missing). */
     @Suppress("DEPRECATION")
@@ -253,7 +272,8 @@ class CallKeepAliveService : Service() {
         rv.setOnClickPendingIntent(com.example.R.id.n_disconnect, serviceIntent(1, ACTION_DISCONNECT))
 
         return NotificationCompat.Builder(this, CHANNEL_CONN)
-            .setSmallIcon(android.R.drawable.stat_sys_phone_call)
+            .setSmallIcon(shieldSmallIcon())
+            .setLargeIcon(shieldBitmap)
             .setContentTitle("Kavach P2P")
             .setContentText(text)
             .setColor(0xFF015FFC.toInt())
