@@ -320,8 +320,9 @@ class CallKeepAliveService : Service() {
             .setContentText(text)
         // a colour would paint a blue circle behind the small icon; not wanted when it is hidden
         if (!HIDE_SMALL_ICON) builder.setColor(0xFF015FFC.toInt())
+        // Use the custom RemoteViews directly. DecoratedCustomViewStyle adds
+        // Android's app-icon/header area at the left of the notification card.
         return builder
-            .setStyle(NotificationCompat.DecoratedCustomViewStyle())
             .setCustomContentView(rv)
             .setCustomBigContentView(rv)
             .setOngoing(true)
