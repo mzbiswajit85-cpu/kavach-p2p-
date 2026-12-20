@@ -1,3 +1,4 @@
+য
 package com.example.service
 
 import android.Manifest
@@ -72,14 +73,25 @@ class CallKeepAliveService : Service() {
     private var foregroundStarted = false
     private var ringWake: PowerManager.WakeLock? = null
 
-    // The Kavach shield picture (res/drawable/ic_notif_shield.png) for the permanent notification.
-    // Looked up by NAME on purpose: if the picture is missing the notification just has no big icon.
-    private val shieldBitmap: Bitmap? by lazy {
+    // The Kavach shield picture for the permanent notification:
+    //  1) the picture file you put in res/drawable (ic_notif_shield.png or ic_notif_shield.jpg), found by NAME;
+    //  2) if that file is not there: the built-in copy stored as text in ShieldIconData.kt;
+    //  3) if both fail: no big icon (the notification still works).
+    private val shieldBitmap: Bitmap? by lazy { loadShieldFromRes() ?: ShieldIconData.bitmap() }
+
+    private fun loadShieldFromRes(): Bitmap? {
         try {
             val id = resources.getIdentifier("ic_notif_shield", "drawable", packageName)
-            if (id != 0) BitmapFactory.decodeResource(resources, id) else null
+            if (id == 0) return null
+            // a big picture is shrunk while loading (a notification icon never needs more than ~256 px)
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeResource(resources, id, bounds)
+            var sample = 1
+            while (bounds.outWidth / (sample * 2) >= 256 && bounds.outHeight / (sample * 2) >= 256) sample *= 2
+            val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+            return BitmapFactory.decodeResource(resources, id, opts)
         } catch (_: Throwable) {
-            null
+            return null
         }
     }
 
@@ -272,7 +284,7 @@ class CallKeepAliveService : Service() {
         rv.setOnClickPendingIntent(com.example.R.id.n_disconnect, serviceIntent(1, ACTION_DISCONNECT))
 
         return NotificationCompat.Builder(this, CHANNEL_CONN)
-            .setSmallIcon(shieldSmallIcon())
+            .setSmallIcon(android.R.drawable.stat_sys_phone_call)
             .setLargeIcon(shieldBitmap)
             .setContentTitle("Kavach P2P")
             .setContentText(text)
