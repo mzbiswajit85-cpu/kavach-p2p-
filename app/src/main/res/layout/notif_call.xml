@@ -1,83 +1,99 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Left: the Kavach shield picture (n_shield). Right of it: name, timer, buttons and "Disconnect". -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:orientation="vertical"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
     android:paddingTop="2dp"
     android:paddingBottom="2dp">
 
+    <ImageView
+        android:id="@+id/n_shield"
+        android:layout_width="44dp"
+        android:layout_height="44dp"
+        android:layout_marginEnd="10dp"
+        android:scaleType="fitCenter" />
+
     <LinearLayout
-        android:layout_width="match_parent"
+        android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
+        android:layout_weight="1"
+        android:orientation="vertical">
 
         <LinearLayout
-            android:layout_width="0dp"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:orientation="vertical">
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
 
-            <TextView
-                android:id="@+id/n_title"
-                android:layout_width="match_parent"
+            <LinearLayout
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:singleLine="true"
-                android:textAppearance="@android:style/TextAppearance.Material.Notification.Title" />
+                android:layout_weight="1"
+                android:orientation="vertical">
 
-            <TextView
-                android:id="@+id/n_text"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:singleLine="true"
-                android:textAppearance="@android:style/TextAppearance.Material.Notification.Line2" />
+                <TextView
+                    android:id="@+id/n_title"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:singleLine="true"
+                    android:textAppearance="@android:style/TextAppearance.Material.Notification.Title" />
 
-            <Chronometer
-                android:id="@+id/n_timer"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:textAppearance="@android:style/TextAppearance.Material.Notification.Line2" />
+                <TextView
+                    android:id="@+id/n_text"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:singleLine="true"
+                    android:textAppearance="@android:style/TextAppearance.Material.Notification.Line2" />
+
+                <Chronometer
+                    android:id="@+id/n_timer"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:textAppearance="@android:style/TextAppearance.Material.Notification.Line2" />
+            </LinearLayout>
+
+            <ImageView
+                android:id="@+id/n_mute"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:layout_marginStart="8dp"
+                android:background="@drawable/notif_btn_gray"
+                android:padding="11dp"
+                android:src="@drawable/ic_notif_mic" />
+
+            <ImageView
+                android:id="@+id/n_speaker"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:layout_marginStart="8dp"
+                android:background="@drawable/notif_btn_gray"
+                android:padding="11dp"
+                android:src="@drawable/ic_notif_speaker" />
+
+            <ImageView
+                android:id="@+id/n_end"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:layout_marginStart="8dp"
+                android:background="@drawable/notif_btn_red"
+                android:padding="11dp"
+                android:src="@drawable/ic_notif_hangup" />
         </LinearLayout>
 
-        <ImageView
-            android:id="@+id/n_mute"
-            android:layout_width="44dp"
-            android:layout_height="44dp"
-            android:layout_marginStart="8dp"
-            android:background="@drawable/notif_btn_gray"
-            android:padding="11dp"
-            android:src="@drawable/ic_notif_mic" />
-
-        <ImageView
-            android:id="@+id/n_speaker"
-            android:layout_width="44dp"
-            android:layout_height="44dp"
-            android:layout_marginStart="8dp"
-            android:background="@drawable/notif_btn_gray"
-            android:padding="11dp"
-            android:src="@drawable/ic_notif_speaker" />
-
-        <ImageView
-            android:id="@+id/n_end"
-            android:layout_width="44dp"
-            android:layout_height="44dp"
-            android:layout_marginStart="8dp"
-            android:background="@drawable/notif_btn_red"
-            android:padding="11dp"
-            android:src="@drawable/ic_notif_hangup" />
+        <TextView
+            android:id="@+id/n_disconnect"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:background="@drawable/notif_pill"
+            android:paddingStart="18dp"
+            android:paddingTop="4dp"
+            android:paddingEnd="18dp"
+            android:paddingBottom="4dp"
+            android:textColor="#FFFFFF"
+            android:textSize="13sp"
+            android:textStyle="bold" />
     </LinearLayout>
-
-    <TextView
-        android:id="@+id/n_disconnect"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
-        android:background="@drawable/notif_pill"
-        android:paddingStart="18dp"
-        android:paddingTop="4dp"
-        android:paddingEnd="18dp"
-        android:paddingBottom="4dp"
-        android:textColor="#FFFFFF"
-        android:textSize="13sp"
-        android:textStyle="bold" />
 </LinearLayout>
