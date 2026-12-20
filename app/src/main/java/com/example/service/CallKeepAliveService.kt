@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.wifi.WifiManager
@@ -122,6 +123,18 @@ class CallKeepAliveService : Service() {
         val name = if (HIDE_SMALL_ICON) "splash_icon_empty" else "ic_stat_shield"
         val id = resources.getIdentifier(name, "drawable", packageName)
         return if (id != 0) id else android.R.drawable.stat_sys_phone_call
+    }
+
+    /**
+     * Android 12+ always draws a round background behind the small icon. When the icon is hidden
+     * we paint that circle in the SAME colour as the notification card, so it blends in and
+     * nothing is seen. Light mode: very light grey. Dark mode: dark grey.
+     * (If it does not match exactly on your phone, change the two numbers below.)
+     */
+    private fun hiddenIconBlendColor(): Int {
+        val night = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        return if (night) 0xFF2B2B2B.toInt() else 0xFFF2F2F2.toInt()
     }
 
     /** Lights the screen when a call comes in (also when the full-screen permission is missing). */
@@ -318,8 +331,12 @@ class CallKeepAliveService : Service() {
             .setSmallIcon(shieldSmallIcon())
             .setContentTitle("Kavach P2P")
             .setContentText(text)
-        // a colour would paint a blue circle behind the small icon; not wanted when it is hidden
-        if (!HIDE_SMALL_ICON) builder.setColor(0xFF015FFC.toInt())
+        // Colour of the round background behind the small icon (Android 12+):
+        //  - icon hidden  -> same colour as the notification card, so the circle blends in
+        //  - icon visible -> the Kavach blue
+        builder.setColor(
+            if (HIDE_SMALL_ICON) hiddenIconBlendColor() else 0xFF015FFC.toInt()
+        )
         // Use the custom RemoteViews directly. DecoratedCustomViewStyle adds
         // Android's app-icon/header area at the left of the notification card.
         return builder
@@ -454,6 +471,7 @@ class CallKeepAliveService : Service() {
     companion object {
         // true  = no small round icon at the left of the notification (and none in the status bar);
         //         only the big shield inside the notification is shown.
+        //         On Android 12+ the round background is painted in the card colour so it blends in.
         // false = small shield icon in the status bar and in the round icon at the left.
         private const val HIDE_SMALL_ICON = true
         private const val NOTIF_ID = 4712
