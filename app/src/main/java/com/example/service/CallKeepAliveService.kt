@@ -1,3 +1,4 @@
+app/src/main/java/com/example/service/CallKeepAliveService.kt
 
 package com.example.service
 
@@ -34,10 +35,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
-/**
- * Keeps ONE P2pEngine alive for the whole process, so the connection does not die when the
- * screen / activity goes away (the engine used to be created inside the activity).
- */
 object EngineHolder {
     @Volatile private var engine: P2pEngine? = null
 
@@ -48,22 +45,6 @@ object EngineHolder {
     fun peek(): P2pEngine? = engine
 }
 
-/**
- * Android "foreground service": a small, permanent notification.
- * It tells Android NOT to freeze or kill the app while it is in the background, so the
- * P2P connection, the microphone and the camera keep working when you open another app.
- *
- * The notification now follows the real state by itself (it listens to the engine, so it also
- * updates while the app is in the background):
- *   waiting for the other phone / connected / calling / in call (running timer)
- * and has buttons:  [Disconnect]  and, during a call, [Mute] [Loudspeaker] [End call].
- *
- * INCOMING call: a second, high-priority notification with a full-screen intent is shown, so the
- * call screen appears on top of the lock screen (ringtone plays from the engine). Buttons:
- * [Decline] and [Answer] (Answer asks to unlock the phone first).
- *
- * It runs only on the phone - it is not a server and costs nothing.
- */
 class CallKeepAliveService : Service() {
 
     private var wakeLock: PowerManager.WakeLock? = null
@@ -73,17 +54,12 @@ class CallKeepAliveService : Service() {
     private var foregroundStarted = false
     private var ringWake: PowerManager.WakeLock? = null
 
-    // The Kavach shield picture for the permanent notification:
-    //  1) the picture file you put in res/drawable (ic_notif_shield.png or ic_notif_shield.jpg), found by NAME;
-    //  2) if that file is not there: the built-in copy stored as text in ShieldIconData.kt;
-    //  3) if both fail: no big icon (the notification still works).
     private val shieldBitmap: Bitmap? by lazy { loadShieldFromRes() ?: ShieldIconData.bitmap() }
 
     private fun loadShieldFromRes(): Bitmap? {
         try {
             val id = resources.getIdentifier("ic_notif_shield", "drawable", packageName)
             if (id == 0) return null
-            // a big picture is shrunk while loading (a notification icon never needs more than ~256 px)
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeResource(resources, id, bounds)
             var sample = 1
@@ -95,13 +71,11 @@ class CallKeepAliveService : Service() {
         }
     }
 
-    /** Small status-bar icon: the shield. (Falls back to the old phone icon if the file is missing.) */
     private fun shieldSmallIcon(): Int {
         val id = resources.getIdentifier("ic_stat_shield", "drawable", packageName)
         return if (id != 0) id else android.R.drawable.stat_sys_phone_call
     }
 
-    /** Lights the screen when a call comes in (also when the full-screen permission is missing). */
     @Suppress("DEPRECATION")
     private fun wakeScreen(on: Boolean) {
         try {
@@ -138,13 +112,10 @@ class CallKeepAliveService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_MUTE -> {
-                // microphone mute / unmute (audio AND video calls)
                 EngineHolder.peek()?.toggleMicMute()
                 return START_NOT_STICKY
             }
             ACTION_END_CALL -> {
-                // "End call" / "Decline" button of the notification: only the call ends,
-                // the P2P connection stays.
                 EngineHolder.peek()?.endCall()
                 if (!foregroundStarted) stopSelf()
                 return START_NOT_STICKY
@@ -179,7 +150,6 @@ class CallKeepAliveService : Service() {
             val incoming = NotificationChannel(
                 CHANNEL_INCOMING, "Kavach incoming call", NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                // the ringtone is played by the engine itself, so the channel stays silent
                 setSound(null, null)
                 enableVibration(false)
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
@@ -205,7 +175,6 @@ class CallKeepAliveService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
-    /** The permanent notification, built from the CURRENT engine state. */
     private fun buildOngoingNotification(): Notification {
         createChannels()
         val e = EngineHolder.peek()
@@ -227,9 +196,6 @@ class CallKeepAliveService : Service() {
             call == CallStatus.RINGING_INCOMING
         val peer = e?.peerUsername?.value.orEmpty()
 
-        // Custom layout: name + timer on the left, round loudspeaker button (audio calls only)
-        // and round red hang-up button (audio AND video calls) on the right, and a dark pill
-        // with the word "Disconnect" underneath.
         val rv = RemoteViews(packageName, com.example.R.layout.notif_call)
         rv.setTextViewText(com.example.R.id.n_title, if (inCall && peer.isNotEmpty()) peer else "Kavach P2P")
         rv.setTextViewText(com.example.R.id.n_text, text)
@@ -248,7 +214,6 @@ class CallKeepAliveService : Service() {
             com.example.R.id.n_speaker, "setBackgroundResource",
             if (loud) com.example.R.drawable.notif_btn_green else com.example.R.drawable.notif_btn_gray
         )
-        // icon colour: blue on the white button, white on the blue-violet "loudspeaker ON" button
         rv.setInt(
             com.example.R.id.n_speaker, "setColorFilter",
             if (loud) 0xFFFFFFFF.toInt() else 0xFF015FFC.toInt()
@@ -257,8 +222,6 @@ class CallKeepAliveService : Service() {
             com.example.R.id.n_speaker,
             if (inCall && !video) View.VISIBLE else View.GONE
         )
-        // Mute button (audio AND video calls): white with a blue microphone = mic on,
-        // blue-violet with a white "mic off" icon = muted
         val muted = e?.isMicMuted?.value == true
         rv.setImageViewResource(
             com.example.R.id.n_mute,
@@ -299,7 +262,6 @@ class CallKeepAliveService : Service() {
             .build()
     }
 
-    /** High-priority "incoming call" notification (full-screen on the lock screen). */
     private fun buildIncomingNotification(): Notification {
         createChannels()
         val e = EngineHolder.peek()
@@ -309,7 +271,6 @@ class CallKeepAliveService : Service() {
         val kind = if (video) tr(NotifText.VIDEO) else tr(NotifText.AUDIO)
         val full = activityIntent(4, incoming = true, answer = false)
 
-        // App-styled banner: soft blue-violet card, red round Decline + green round Answer
         val rv = RemoteViews(packageName, com.example.R.layout.notif_incoming)
         rv.setTextViewText(com.example.R.id.n_title, "$title • $who")
         rv.setTextViewText(com.example.R.id.n_text, kind)
@@ -352,22 +313,19 @@ class CallKeepAliveService : Service() {
         }
     }
 
-    /** Re-draws the notification(s) whenever the connection / call state changes. */
     private fun observeEngine() {
         if (stateJob?.isActive == true) return
         val e = EngineHolder.get(applicationContext)
         stateJob = svcScope.launch {
             combine(
                 combine(e.connectionStatus, e.callStatus, e.callType, e.peerUsername, e.isLoudspeaker) { c, s, t, _, _ -> Triple(c, s, t) },
-                e.isMicMuted   // the mute button must follow the mute state
+                e.isMicMuted
             ) { state, _ -> state }
                 .collect { (_, status, _) ->
                     val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                     try {
                         nm.notify(NOTIF_ID, buildOngoingNotification())
                         wakeScreen(status == CallStatus.RINGING_INCOMING)
-                        // The pop-up is only for when I am in ANOTHER app / the screen is off.
-                        // Inside Kavach the full incoming-call screen is already on top.
                         if (status == CallStatus.RINGING_INCOMING && !AppState.visible) {
                             nm.notify(INCOMING_ID, buildIncomingNotification())
                         } else {
